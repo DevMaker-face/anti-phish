@@ -1,0 +1,177 @@
+apiVersion: 1
+
+policies:
+  - receiver: 'default'
+    group_by: ['alertname', 'job', 'severity']
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+    routes:
+      # =========================================================================
+      # CRITICAL - Inmediato, multi-canal
+      # =========================================================================
+      - receiver: 'critical-multi'
+        matchers:
+          - severity = "critical"
+        group_wait: 0s
+        group_interval: 1m
+        repeat_interval: 1h
+        continue: true
+        routes:
+          - receiver: 'telegram-critical'
+            continue: true
+          - receiver: 'email-critical'
+            continue: true
+          - receiver: 'discord-critical'
+            continue: true
+          - receiver: 'slack-critical'
+            continue: true
+          - receiver: 'webhook-pushover'
+            continue: true
+          - receiver: 'opsgenie'
+            continue: true
+          - receiver: 'pagerduty'
+            continue: true
+
+      # =========================================================================
+      # HIGH - Rápido, telegram + email
+      # =========================================================================
+      - receiver: 'high-multi'
+        matchers:
+          - severity = "high"
+        group_wait: 30s
+        group_interval: 2m
+        repeat_interval: 2h
+        continue: true
+        routes:
+          - receiver: 'telegram-warning'
+            continue: true
+          - receiver: 'email-warning'
+            continue: true
+          - receiver: 'discord-warning'
+            continue: true
+          - receiver: 'slack-warning'
+            continue: true
+
+      # =========================================================================
+      # WARNING - Normal, email + discord
+      # =========================================================================
+      - receiver: 'warning-multi'
+        matchers:
+          - severity = "warning"
+        group_wait: 1m
+        group_interval: 5m
+        repeat_interval: 4h
+        continue: true
+        routes:
+          - receiver: 'email-warning'
+            continue: true
+          - receiver: 'discord-warning'
+            continue: true
+          - receiver: 'webhook-ntfy'
+            continue: true
+
+      # =========================================================================
+      # INFO - Solo log, webhook barato
+      # =========================================================================
+      - receiver: 'info-multi'
+        matchers:
+          - severity = "info"
+        group_wait: 5m
+        group_interval: 30m
+        repeat_interval: 24h
+        continue: true
+        routes:
+          - receiver: 'webhook-gotify'
+            continue: true
+          - receiver: 'webhook-ntfy'
+            continue: true
+
+      # =========================================================================
+      # POR JOB/SERVICIO - Rutas específicas
+      # =========================================================================
+      - receiver: 'dns-alerts'
+        matchers:
+          - job = "dns-proxy"
+        group_wait: 10s
+        group_interval: 1m
+        repeat_interval: 30m
+        continue: true
+        routes:
+          - receiver: 'telegram-critical'
+            matchers:
+              - severity =~ "critical|high"
+            continue: true
+          - receiver: 'email-warning'
+            continue: true
+
+      - receiver: 'tls-alerts'
+        matchers:
+          - job = "mitmproxy"
+        group_wait: 10s
+        group_interval: 1m
+        repeat_interval: 30m
+        continue: true
+        routes:
+          - receiver: 'telegram-critical'
+            matchers:
+              - alertname =~ ".*TLS.*|.*Cert.*|.*DLP.*"
+            continue: true
+          - receiver: 'email-warning'
+            continue: true
+
+      - receiver: 'content-alerts'
+        matchers:
+          - job = "content-api"
+        group_wait: 30s
+        group_interval: 2m
+        repeat_interval: 1h
+        continue: true
+        routes:
+          - receiver: 'telegram-critical'
+            matchers:
+              - alertname =~ ".*Risk.*|.*Phish.*|.*Brand.*"
+            continue: true
+          - receiver: 'email-warning'
+            continue: true
+
+      - receiver: 'threat-intel-alerts'
+        matchers:
+          - job = "threat-sync"
+        group_wait: 1m
+        group_interval: 5m
+        repeat_interval: 2h
+        continue: true
+        routes:
+          - receiver: 'email-warning'
+            continue: true
+          - receiver: 'discord-warning'
+            continue: true
+
+      - receiver: 'infra-alerts'
+        matchers:
+          - job =~ "prometheus|grafana|loki|alertmanager|redis|opa|coredns"
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 1h
+        continue: true
+        routes:
+          - receiver: 'telegram-critical'
+            matchers:
+              - alertname =~ ".*Down|.*Memory.*|.*CPU.*"
+            continue: true
+          - receiver: 'email-warning'
+            continue: true
+
+      # =========================================================================
+      # SILENCIAR CIERTAS ALERTAS (ruido conocido)
+      # =========================================================================
+      - receiver: 'null'
+        matchers:
+          - alertname = "Watchdog"
+        continue: false
+      - receiver: 'null'
+        matchers:
+          - alertname = "TargetDown"
+            job = "node-exporter"
+        continue: false

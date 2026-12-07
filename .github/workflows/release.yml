@@ -1,0 +1,121 @@
+name: Release Automation
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g., v1.1.0)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry run (no push)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate Version
+        id: version
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          if [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version format. Use vX.Y.Z"
+            exit 1
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Update Version Files
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          # Update version in relevant files
+          sed -i "s/Version = \".*\"/Version = \"${VERSION#v}\"/" mini-swg/local-dns-proxy/cmd/main.go
+          sed -i "s/version: \".*\"/version: \"${VERSION#v}\"/" mini-swg/mitmproxy/config.yaml
+          sed -i "s/version: \".*\"/version: \"${VERSION#v}\"/" mini-swg/threat-sync/config.yaml
+
+      - name: Build All Images
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            -t ghcr.io/${{ github.repository }}/mitmproxy:${VERSION} \
+            -t ghcr.io/${{ github.repository }}/mitmproxy:latest \
+            -f mini-swg/mitmproxy/Dockerfile mini-swg/mitmproxy \
+            --push
+          
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            -t ghcr.io/${{ github.repository }}/content-api:${VERSION} \
+            -t ghcr.io/${{ github.repository }}/content-api:latest \
+            -f mini-swg/content-api/Dockerfile mini-swg/content-api \
+            --push
+
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            -t ghcr.io/${{ github.repository }}/threat-sync:${VERSION} \
+            -t ghcr.io/${{ github.repository }}/threat-sync:latest \
+            -f mini-swg/threat-sync/Dockerfile mini-swg/threat-sync \
+            --push
+
+      - name: Create Release Tarball
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          tar -czf mini-swg-${VERSION}.tar.gz \
+            --exclude='.git' \
+            --exclude='*.tar.gz' \
+            --exclude='node_modules' \
+            --exclude='__pycache__' \
+            --exclude='.venv' \
+            --exclude='venv' \
+            --exclude='.venv' \
+            mini-swg/
+          sha256sum mini-swg-${VERSION}.tar.gz > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.version }}
+          name: Mini-SWG ${{ steps.version.outputs.version }}
+          body: |
+            ## Mini-SWG ${{ steps.version.outputs.version }}
+            
+            ### Changes
+            - See [CHANGELOG.md](CHANGELOG.md) for details
+            
+            ### Installation
+            ```bash
+            # Linux/macOS
+            tar -xzf mini-swg-${{ steps.version.outputs.version }}.tar.gz
+            cd mini-swg-${{ steps.version.outputs.version }}/mini-swg
+            ./scripts/setup.sh
+            
+            # Docker
+            docker pull ghcr.io/${{ github.repository }}/mitmproxy:${{ steps.version.outputs.version }}
+            docker pull ghcr.io/${{ github.repository }}/content-api:${{ steps.version.outputs.version }}
+            docker pull ghcr.io/${{ github.repository }}/threat-sync:${{ steps.version.outputs.version }}
+            ```
+          files: |
+            mini-swg-${{ steps.version.outputs.version }}.tar.gz
+            SHA256SUMS.txt
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update Latest Symlinks
+        if: success()
+        run: |
+          # This would update latest release pointers
+          echo "Release ${{ steps.version.outputs.version }} published"

@@ -1,0 +1,163 @@
+apiVersion: 1
+
+contactPoints:
+  # =============================================================================
+  # EMAIL - Outlook/Hotmail/Zoho/Mailgun/SendGrid/Brevo
+  # =============================================================================
+  - name: email-critical
+    type: email
+    settings:
+      addresses: ${EMAIL_CRITICAL_TO:alerts@tudominio.com}
+      singleEmail: false
+    disableResolveMessage: false
+
+  - name: email-warning
+    type: email
+    settings:
+      addresses: ${EMAIL_WARNING_TO:ops@tudominio.com}
+      singleEmail: false
+    disableResolveMessage: false
+
+  - name: email-info
+    type: email
+    settings:
+      addresses: ${EMAIL_INFO_TO:info@tudominio.com}
+      singleEmail: true
+    disableResolveMessage: true
+
+  # =============================================================================
+  # TELEGRAM - Para alertas críticas instantáneas
+  # =============================================================================
+  - name: telegram-critical
+    type: telegram
+    settings:
+      botToken: ${TELEGRAM_BOT_TOKEN:}
+      chatId: ${TELEGRAM_CHAT_ID:}
+      messageThreadId: ${TELEGRAM_THREAD_ID:}
+      parseMode: Markdown
+      disableNotifications: false
+    disableResolveMessage: false
+
+  - name: telegram-warning
+    type: telegram
+    settings:
+      botToken: ${TELEGRAM_BOT_TOKEN:}
+      chatId: ${TELEGRAM_CHAT_ID_WARN:}
+      parseMode: Markdown
+      disableNotifications: true
+    disableResolveMessage: true
+
+  # =============================================================================
+  # DISCORD - Para equipos
+  # =============================================================================
+  - name: discord-critical
+    type: discord
+    settings:
+      url: ${DISCORD_CRITICAL_WEBHOOK:}
+      avatarURL: https://raw.githubusercontent.com/grafana/grafana/main/public/img/grafana_icon.svg
+    disableResolveMessage: false
+
+  - name: discord-warning
+    type: discord
+    settings:
+      url: ${DISCORD_WARNING_WEBHOOK:}
+    disableResolveMessage: true
+
+  # =============================================================================
+  # SLACK - Para trabajo en equipo
+  # =============================================================================
+  - name: slack-critical
+    type: slack
+    settings:
+      url: ${SLACK_CRITICAL_WEBHOOK:}
+      recipient: '#alerts-critical'
+      username: 'Mini-SWG'
+      iconEmoji: ':warning:'
+      mentionUsers: ${SLACK_MENTION_USERS:}
+    disableResolveMessage: false
+
+  - name: slack-warning
+    type: slack
+    settings:
+      url: ${SLACK_WARNING_WEBHOOK:}
+      recipient: '#alerts-warning'
+    disableResolveMessage: true
+
+  # =============================================================================
+  # WEBHOOK GENERICO - Para Pushover, Gotify, ntfy, Matrix, custom
+  # =============================================================================
+  - name: webhook-pushover
+    type: webhook
+    settings:
+      url: https://api.pushover.net/1/messages.json
+      httpMethod: POST
+      username: ${PUSHOVER_USER_KEY:}
+      password: ${PUSHOVER_APP_TOKEN:}
+      httpHeader:
+        Content-Type: application/x-www-form-urlencoded
+    disableResolveMessage: false
+
+  - name: webhook-gotify
+    type: webhook
+    settings:
+      url: ${GOTIFY_URL:https://gotify.example.com}/message
+      httpMethod: POST
+      httpHeader:
+        Content-Type: application/json
+        X-Gotify-Key: ${GOTIFY_APP_TOKEN:}
+    disableResolveMessage: false
+
+  - name: webhook-ntfy
+    type: webhook
+    settings:
+      url: https://ntfy.sh/${NTFY_TOPIC:miniswg-alerts}
+      httpMethod: POST
+      httpHeader:
+        Content-Type: application/json
+        Authorization: Bearer ${NTFY_TOKEN:}
+        Title: Mini-SWG Alert
+        Priority: high
+        Tags: warning,mini-swg
+    disableResolveMessage: false
+
+  - name: webhook-matrix
+    type: webhook
+    settings:
+      url: ${MATRIX_HOMESERVER:https://matrix.org}/_matrix/client/v3/rooms/${MATRIX_ROOM_ID:}/send/m.room.message
+      httpMethod: POST
+      httpHeader:
+        Content-Type: application/json
+        Authorization: Bearer ${MATRIX_ACCESS_TOKEN:}
+    disableResolveMessage: false
+
+  # =============================================================================
+  # OPSGENIE / PAGERDUTY / VICTOROPS - Para empresas
+  # =============================================================================
+  - name: opsgenie
+    type: opsgenie
+    settings:
+      apiKey: ${OPSGENIE_API_KEY:}
+      apiUrl: https://api.opsgenie.com
+      autoClose: true
+      overridePriority: true
+    disableResolveMessage: false
+
+  - name: pagerduty
+    type: pagerduty
+    settings:
+      integrationKey: ${PAGERDUTY_INTEGRATION_KEY:}
+      severity: critical
+    disableResolveMessage: false
+
+  # =============================================================================
+  # WEBHOOK GENERICO PERSONALIZADO
+  # =============================================================================
+  - name: webhook-custom
+    type: webhook
+    settings:
+      url: ${WEBHOOK_CUSTOM_URL:}
+      httpMethod: POST
+      httpHeader:
+        Content-Type: application/json
+        Authorization: Bearer ${WEBHOOK_CUSTOM_TOKEN:}
+    disableResolveMessage: false

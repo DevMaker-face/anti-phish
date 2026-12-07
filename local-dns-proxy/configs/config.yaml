@@ -1,0 +1,141 @@
+# Anti-Phish DNS Proxy Configuration
+# Copy to ~/.config/antiphish-dns/config.yaml or /etc/antiphish-dns/config.yaml
+
+server:
+  listen: "127.0.0.1:5353"
+  upstream: 
+    - "1.1.1.1:53"
+    - "8.8.8.8:53"
+    - "9.9.9.9:53"
+  timeout: "5s"
+
+redis:
+  addr: "localhost:6379"
+  db: 0
+  key_prefix: "antiphish:"
+  enabled: false
+
+blocklists:
+  - name: "phishtank"
+    url: "https://data.phishtank.com/data/online-valid.csv"
+    format: "csv"
+    column: 1
+    refresh: "6h"
+  - name: "openphish"
+    url: "https://openphish.com/feed.txt"
+    format: "txt"
+    refresh: "6h"
+  - name: "urlhaus"
+    url: "https://urlhaus.abuse.ch/downloads/csv_online/"
+    format: "csv"
+    column: 2
+    refresh: "1h"
+  - name: "abuse_ch"
+    url: "https://feodotracker.abuse.ch/downloads/ipblocklist.csv"
+    format: "csv"
+    column: 0
+    refresh: "1h"
+
+heuristics:
+  enabled: true
+  max_subdomain_depth: 5
+  suspicious_tlds: 
+    - ".xyz"
+    - ".top"
+    - ".loan"
+    - ".click"
+    - ".country"
+    - ".stream"
+    - ".gdn"
+    - ".mom"
+    - ".xin"
+    - ".kim"
+    - ".cf"
+    - ".tk"
+    - ".ml"
+    - ".ga"
+    - ".work"
+    - ".party"
+    - ".racing"
+    - ".science"
+    - ".accountant"
+    - ".download"
+    - ".faith"
+    - ".trade"
+  brand_keywords: 
+    - "paypal"
+    - "amazon"
+    - "microsoft"
+    - "apple"
+    - "google"
+    - "facebook"
+    - "instagram"
+    - "whatsapp"
+    - "netflix"
+    - "spotify"
+    - "github"
+    - "gitlab"
+    - "bitbucket"
+    - "atlassian"
+    - "slack"
+    - "discord"
+    - "telegram"
+    - "signal"
+    - "protonmail"
+    - "outlook"
+    - "office365"
+    - "azure"
+    - "aws"
+    - "cloudflare"
+    - "digitalocean"
+    - "linode"
+    - "vultr"
+    - "hetzner"
+    - "ovh"
+    - "scaleway"
+    - "binance"
+    - "coinbase"
+    - "kraken"
+    - "metamask"
+    - "wallet"
+    - "bank"
+    - "chase"
+    - "wellsfargo"
+    - "bankofamerica"
+    - "citi"
+    - "hsbc"
+    - "santander"
+  punycode_check: true
+  entropy_threshold: 3.5
+  min_domain_age_days: 30
+
+reputation:
+  enabled: true
+  block_threshold: 70      # Score >= 70 = block (0-100)
+  warn_threshold: 40       # Score >= 40 = warn
+  cache_ttl_hours: 4       # Cache TTL for reputation scores
+  enable_whois: true       # Check domain age via RDAP
+  enable_ssl_check: true   # Analyze SSL certificate
+  enable_dns_analysis: true # Check DNS config (MX, SPF, DMARC, etc)
+  enable_content_check: true # Fetch and analyze page content
+  min_domain_age_days: 30
+  max_domain_age_days: 3650
+
+whitelist:
+  - "github.com"
+  - "gitlab.com"
+  - "google.com"
+  - "microsoft.com"
+  - "apple.com"
+  - "cloudflare.com"
+  - "localhost"
+
+logging:
+  level: "info"
+  format: "text"
+  blocked_log: true
+  allowed_log: false
+
+system:
+  auto_configure_dns: true
+  backup_dns: "1.1.1.1"

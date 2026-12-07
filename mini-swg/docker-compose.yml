@@ -1,0 +1,293 @@
+version: '3.8'
+
+services:
+  # =============================================================================
+  # INFRASTRUCTURE
+  # =============================================================================
+  
+  redis:
+    image: redis:7-alpine
+    container_name: mini-swg-redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - mini-swg-net
+
+  # =============================================================================
+  # POLICY ENGINE
+  # =============================================================================
+  
+  opa:
+    image: openpolicyagent/opa:latest
+    container_name: mini-swg-opa
+    command:
+      - run
+      - --server
+      - --watch
+      - /policies
+    volumes:
+      - ./policies:/policies:ro
+    ports:
+      - "8181:8181"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8181/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - mini-swg-net
+
+  # =============================================================================
+  # DNS LAYER (CoreDNS with custom plugins)
+  # =============================================================================
+  
+  coredns:
+    image: coredns/coredns:latest
+    container_name: mini-swg-coredns
+    command: -conf /etc/coredns/Corefile
+    volumes:
+      - ./coredns:/etc/coredns:ro
+    ports:
+      - "53:53/udp"
+      - "53:53/tcp"
+      - "8053:8053"  # DoH
+    healthcheck:
+      test: ["CMD", "coredns", "-version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - mini-swg-net
+    cap_add:
+      - NET_BIND_SERVICE
+
+  # =============================================================================
+  # TLS PROXY (mitmproxy)
+  # =============================================================================
+  
+  mitmproxy:
+    build:
+      context: ./mitmproxy
+      dockerfile: Dockerfile
+    container_name: mini-swg-mitmproxy
+    environment:
+      - MITMPROXY_CA_DIR=/home/mitmproxy/.mitmproxy
+    volumes:
+      - mitmproxy-ca:/home/mitmproxy/.mitmproxy
+      - ./mitmproxy/scripts:/scripts:ro
+    ports:
+      - "8080:8080"  # Proxy port
+      - "8081:8081"  # Web UI
+    networks:
+      - mini-swg-net
+    depends_on:
+      - opa
+      - redis
+    restart: unless-stopped
+
+  # =============================================================================
+  # CONTENT ANALYSIS API
+  # =============================================================================
+  
+  content-api:
+    build:
+      context: ./content-api
+      dockerfile: Dockerfile
+    container_name: mini-swg-content-api
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - OPA_URL=http://opa:8181
+    volumes:
+      - content-api-cache:/app/cache
+    ports:
+      - "8000:8000"
+    networks:
+      - mini-swg-net
+    depends_on:
+      - redis
+      - opa
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # =============================================================================
+  # THREAT INTELLIGENCE SYNC
+  # =============================================================================
+  
+  threat-sync:
+    build:
+      context: ./threat-sync
+      dockerfile: Dockerfile
+    container_name: mini-swg-threat-sync
+    volumes:
+      - threat-sync-data:/data
+      - ./threat-sync/config.yaml:/app/config.yaml:ro
+    environment:
+      - REDIS_ADDR=redis:6379
+    networks:
+      - mini-swg-net
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # =============================================================================
+  # LOCAL DNS PROXY (Go-based, integrates with above)
+  # =============================================================================
+  
+  dns-proxy:
+    build:
+      context: ../local-dns-proxy
+      dockerfile: Dockerfile
+    container_name: mini-swg-dns-proxy
+    environment:
+      - REDIS_ADDR=redis:6379
+      - OPA_URL=http://opa:8181
+      - CONTENT_API_URL=http://content-api:8000
+    volumes:
+      - ../local-dns-proxy/configs/config.yaml:/app/config.yaml:ro
+    ports:
+      - "5353:5353/udp"
+      - "5353:5353/tcp"
+    networks:
+      - mini-swg-net
+    depends_on:
+      - redis
+      - opa
+      - content-api
+    restart: unless-stopped
+    cap_add:
+      - NET_BIND_SERVICE
+
+  # =============================================================================
+  # OBSERVABILITY STACK
+  # =============================================================================
+  
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: mini-swg-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - mini-swg-net
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: mini-swg-alertmanager
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "9093:9093"
+    networks:
+      - mini-swg-net
+    command:
+      - '--config.file=/etc/alertmanager/config.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: mini-swg-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=miniswg123
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+      - GF_ALERTING_ENABLED=true
+      - GF_UNIFIED_ALERTING_ENABLED=true
+      - GF_ALERTING_EVALUATION_INTERVAL=30s
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - mini-swg-net
+    depends_on:
+      - prometheus
+      - alertmanager
+    user: "472:472"  # Grafana user
+
+  loki:
+    image: grafana/loki:latest
+    container_name: mini-swg-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki-data:/loki
+    ports:
+      - "3100:3100"
+    networks:
+      - mini-swg-net
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: mini-swg-promtail
+    volumes:
+      - ./promtail:/etc/promtail:ro
+      - /var/log:/var/log:ro
+      - ./mitmproxy:/var/log/mitmproxy:ro
+      - ../local-dns-proxy:/var/log/dns-proxy:ro
+    networks:
+      - mini-swg-net
+    depends_on:
+      - loki
+
+  # =============================================================================
+  # OPTIONAL: Remote Browser Isolation (RBI) - Heavyweight
+  # =============================================================================
+  # browser-isolation:
+  #   image: browserless/chrome:latest
+  #   container_name: mini-swg-browser
+  #   environment:
+  #     - MAX_CONCURRENT_SESSIONS=5
+  #     - MAX_QUEUE_LENGTH=10
+  #     - PREBOOT_CHROME=true
+  #   ports:
+  #     - "3001:3000"
+  #   networks:
+  #     - mini-swg-net
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 2G
+  #       reservations:
+  #         memory: 1G
+
+networks:
+  mini-swg-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  redis-data:
+  mitmproxy-ca:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+  alertmanager-data:
+  threat-sync-data:
+  content-api-cache:

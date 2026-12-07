@@ -1,0 +1,81 @@
+# Mini-SWG .gitignore
+
+# Build artifacts
+*.tar.gz
+*.zip
+deploy-package.tar.gz
+releases/
+dist/
+build/
+
+# Docker
+.docker/
+docker-compose.override.yml
+docker-compose.override.yml.local
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.crt
+mitmproxy/ca/
+coredns/certs/
+
+# Runtime data
+data/
+logs/
+prometheus-data/
+grafana-data/
+loki-data/
+alertmanager-data/
+redis-data/
+mitmproxy-ca/
+threat-sync-data/
+content-api-cache/
+
+# IDE/Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# OS
+*.log
+*.pid
+*.lock
+
+# Testing
+.coverage/
+.htmlcov/
+.pytest_cache/
+.tox/
+
+# Go
+go.sum
+go.work
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Temporary
+tmp/
+temp/
+*.tmp
+*.temp

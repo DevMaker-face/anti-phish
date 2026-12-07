@@ -1,0 +1,232 @@
+groups:
+  - name: mini-swg.rules
+    interval: 30s
+    rules:
+      # =========================================================================
+      # DNS PROXY ALERTS
+      # =========================================================================
+      - alert: DNSBlockRateHigh
+        expr: |
+          rate(dns_proxy_blocked_total[5m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High DNS block rate detected"
+          description: "DNS proxy is blocking {{ $value | humanize }} domains per second"
+
+      - alert: DNSProxyDown
+        expr: up{job="dns-proxy"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DNS Proxy is down"
+          description: "DNS proxy has been down for more than 1 minute"
+
+      - alert: DNSUpstreamFailure
+        expr: |
+          rate(dns_proxy_upstream_errors_total[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High upstream DNS failure rate"
+          description: "DNS proxy experiencing {{ $value | humanize }} upstream errors per second"
+
+      # =========================================================================
+      # MITMPROXY ALERTS
+      # =========================================================================
+      - alert: MitmproxyConnectionSpike
+        expr: |
+          rate(mitmproxy_connections_total[5m]) > 1000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unusual connection spike on mitmproxy"
+          description: "{{ $value | humanize }} connections per second"
+
+      - alert: MitmproxyTLSErrors
+        expr: |
+          rate(mitmproxy_tls_errors_total[5m]) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High TLS error rate on mitmproxy"
+          description: "{{ $value | humanize }} TLS errors per second"
+
+      - alert: MitmproxyPolicyDeny
+        expr: |
+          rate(mitmproxy_policy_deny_total[5m]) > 5
+        for: 1m
+        labels:
+          severity: info
+        annotations:
+          summary: "Policy denials on mitmproxy"
+          description: "{{ $value | humanize }} requests denied by policy per second"
+
+      - alert: MitmproxyDLPViolations
+        expr: |
+          rate(mitmproxy_dlp_violations_total[5m]) > 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DLP violations detected"
+          description: "{{ $value | humanize }} DLP violations per second - sensitive data in traffic"
+
+      # =========================================================================
+      # CONTENT API ALERTS
+      # =========================================================================
+      - alert: ContentAPIHighRiskDomains
+        expr: |
+          rate(content_api_analyze_total{risk_level=~"high|critical"}[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High number of risky domains analyzed"
+          description: "{{ $value | humanize }} high/critical risk domains per second"
+
+      - alert: ContentAPILatencyHigh
+        expr: |
+          histogram_quantile(0.95, rate(content_api_request_duration_seconds_bucket[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Content API latency high"
+          description: "95th percentile latency is {{ $value }}s"
+
+      - alert: ContentAPIDown
+        expr: up{job="content-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Content Analysis API is down"
+
+      # =========================================================================
+      # THREAT SYNC ALERTS
+      # =========================================================================
+      - alert: ThreatSyncFeedFailure
+        expr: |
+          threat_sync_feed_errors_total > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Threat feed sync failure"
+          description: "Feed {{ $labels.feed }} failed to sync"
+
+      - alert: ThreatSyncNoNewIndicators
+        expr: |
+          threat_sync_indicators_new_total == 0
+        for: 4h
+        labels:
+          severity: info
+        annotations:
+          summary: "No new threat indicators in 4 hours"
+          description: "Threat sync hasn't added new indicators - check feed availability"
+
+      - alert: ThreatSyncIndicatorSurge
+        expr: |
+          rate(threat_sync_indicators_new_total[1h]) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Surge in new threat indicators"
+          description: "{{ $value | humanize }} new indicators per second - possible campaign"
+
+      # =========================================================================
+      # OPA POLICY ENGINE ALERTS
+      # =========================================================================
+      - alert: OPADecisionDenyRate
+        expr: |
+          rate(opa_decision_total{decision="deny"}[5m]) > 10
+        for: 2m
+        labels:
+          severity: info
+        annotations:
+          summary: "High OPA deny rate"
+          description: "{{ $value | humanize }} policy denials per second"
+
+      - alert: OPADown
+        expr: up{job="opa"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OPA Policy Engine is down"
+
+      # =========================================================================
+      # INFRASTRUCTURE ALERTS
+      # =========================================================================
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis is down"
+          description: "Redis cache unavailable - all services degraded"
+
+      - alert: RedisMemoryHigh
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory usage high"
+          description: "Redis at {{ $value | humanizePercentage }} memory usage"
+
+      - alert: CoreDNSDown
+        expr: up{job="coredns"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CoreDNS is down"
+
+      - alert: GrafanaDown
+        expr: up{job="grafana"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Grafana is down"
+
+      - alert: LokiDown
+        expr: up{job="loki"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Loki log aggregation is down"
+
+      # =========================================================================
+      # RESOURCE ALERTS
+      # =========================================================================
+      - alert: ContainerMemoryHigh
+        expr: |
+          (container_memory_usage_bytes / container_spec_memory_limit_bytes) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container memory usage high"
+          description: "{{ $labels.container }} at {{ $value | humanizePercentage }} memory"
+
+      - alert: ContainerCPUHigh
+        expr: |
+          rate(container_cpu_usage_seconds_total[5m]) / container_spec_cpu_quota / container_spec_cpu_period > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container CPU usage high"
+          description: "{{ $labels.container }} at {{ $value | humanizePercentage }} CPU"

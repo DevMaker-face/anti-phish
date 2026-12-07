@@ -1,0 +1,51 @@
+apiVersion: 1
+
+# Configuración global de alerting en Grafana
+alerting:
+  # Habilitar alerting nativo de Grafana (desde v9+)
+  enabled: true
+  
+  # Configuración de evaluación
+  evaluationInterval: 30s
+  
+  # Configuración de notificaciones
+  notifyOnError: true
+  notifyOnMissingData: false
+  
+  # Configuración de plantillas
+  templates:
+    - name: default
+      template: |
+        {{ define "default.message" }}
+        {{- if gt (len .Alerts.Firing) 0 }}
+        🚨 **{{ .Status | upper }}** - {{ .Alerts.Firing | len }} alerta(s)
+        {{- else }}
+        ✅ **{{ .Status | upper }}** - {{ .Alerts.Resolved | len }} resuelta(s)
+        {{- end }}
+        {{ range .Alerts.Firing }}
+        ---
+        **📋 {{ .Labels.alertname }}** `{{ .Labels.severity | upper }}`
+        🕐 {{ .StartsAt.Format "15:04:05" }}
+        🎯 `{{ .Labels.job }}` | `{{ .Labels.instance }}`
+        {{- if .Annotations.description }}
+        {{ .Annotations.description }}
+        {{- end }}
+        {{- end }}
+        {{ end }}
+
+# Configuración de imágenes para alertas (opcional)
+images:
+  # rendererUrl: http://renderer:8081/render
+  # timeout: 30s
+
+# Configuración de alta disponibilidad (opcional)
+ha:
+  enabled: false
+  # listener:
+  #   endpoint: 0.0.0.0:9094
+  #   tls:
+  #     enabled: false
+  # peer:
+  #   endpoint: grafana-peer:9094
+  #   tls:
+  #     enabled: false

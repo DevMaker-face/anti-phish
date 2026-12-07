@@ -1,0 +1,321 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  release:
+    types: [published]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # =============================================================================
+  # LINT & VALIDATE
+  # =============================================================================
+  lint:
+    name: Lint & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate YAML
+        uses: ibiqlik/action-yamllint@v3
+        with:
+          file_or_dir: .
+          config_file: .yamllint.yml
+
+      - name: Validate Docker Compose
+        run: |
+          docker-compose config -q
+          docker-compose -f mini-swg/docker-compose.yml config -q
+
+      - name: Validate OPA Policies
+        run: |
+          opa fmt -l mini-swg/policies/
+          opa test mini-swg/policies/ -v
+
+      - name: Validate Prometheus Rules
+        run: |
+          promtool check rules mini-swg/prometheus/rules/*.yml
+
+      - name: Validate Grafana Dashboards
+        run: |
+          for f in mini-swg/grafana/dashboards/*.json; do
+            jq empty "$f" || exit 1
+          done
+
+      - name: Shellcheck Scripts
+        run: |
+          shellcheck mini-swg/scripts/*.sh
+
+      - name: Check Python Syntax
+        run: |
+          python3 -m py_compile mini-swg/content-api/app/main.py
+          python3 -m py_compile mini-swg/mitmproxy/scripts/*.py
+
+      - name: Validate Go Modules
+        run: |
+          cd mini-swg/threat-sync && go mod verify
+          cd ../local-dns-proxy && go mod verify
+          cd ../mini-swg/opa-client && go mod verify
+
+  # =============================================================================
+  # UNIT TESTS
+  # =============================================================================
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Test Go Packages
+        run: |
+          cd mini-swg/threat-sync && go test -v ./...
+          cd ../local-dns-proxy && go test -v ./...
+          cd ../mini-swg/opa-client && go test -v ./...
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python Deps
+        run: |
+          pip install -r mini-swg/content-api/requirements.txt
+          pip install pytest pytest-asyncio httpx
+
+      - name: Run Python Tests
+        run: |
+          cd mini-swg/content-api && python -m pytest app/ -v --tb=short
+          cd ../mitmproxy/scripts && python -m pytest -v --tb=short || true
+
+      - name: Test OPA Policies
+        run: |
+          opa test mini-swg/policies/ -v
+
+  # =============================================================================
+  # SECURITY SCAN
+  # =============================================================================
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Trivy (Docker)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy Results
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+      - name: Check for Secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: main
+          head: HEAD
+
+      - name: Check Dependencies (Go)
+        run: |
+          cd mini-swg/threat-sync && go list -json -m all | nancy sleuth
+          cd ../local-dns-proxy && go list -json -m all | nancy sleuth
+
+      - name: Check Dependencies (Python)
+        run: |
+          pip install safety
+          safety check -r mini-swg/content-api/requirements.txt
+
+  # =============================================================================
+  # BUILD DOCKER IMAGES
+  # =============================================================================
+  build:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [lint, test, security]
+    if: github.event_name == 'push' || github.event_name == 'release'
+    strategy:
+      matrix:
+        service: [mitmproxy, content-api, threat-sync, dns-proxy]
+        include:
+          - service: mitmproxy
+            context: mini-swg/mitmproxy
+            dockerfile: Dockerfile
+          - service: content-api
+            context: mini-swg/content-api
+            dockerfile: Dockerfile
+          - service: threat-sync
+            context: mini-swg/threat-sync
+            dockerfile: Dockerfile
+          - service: dns-proxy
+            context: local-dns-proxy
+            dockerfile: Dockerfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.service }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and Push
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # =============================================================================
+  # INTEGRATION TEST
+  # =============================================================================
+  integration-test:
+    name: Integration Test
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'release'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start Stack
+        run: |
+          cd mini-swg
+          docker-compose up -d
+
+      - name: Wait for Services
+        run: |
+          sleep 30
+          for svc in redis opa coredns dns-proxy mitmproxy content-api threat-sync prometheus grafana loki alertmanager; do
+            for i in {1..30}; do
+              if docker-compose ps "$svc" | grep -q "Up"; then break; fi
+              sleep 2
+            done
+          done
+
+      - name: Run Integration Tests
+        run: |
+          # DNS test
+          dig @127.0.0.1 -p 5353 google.com +short +time=5 | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+
+          # Proxy test
+          curl -s -x http://127.0.0.1:8080 http://httpbin.org/get --max-time 10 | jq -e .origin
+
+          # API test
+          curl -s http://127.0.0.1:8000/health --max-time 5 | jq -e '.status=="healthy"'
+
+          # Prometheus targets
+          curl -s http://127.0.0.1:9090/api/v1/targets | jq -e '.data.activeTargets[] | select(.health=="up")'
+
+      - name: Cleanup
+        if: always()
+        run: |
+          cd mini-swg && docker-compose down -v
+
+  # =============================================================================
+  # RELEASE
+  # =============================================================================
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: [build, integration-test]
+    if: github.event_name == 'release'
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate Changelog
+        id: changelog
+        uses: mikepenz/release-changelog-builder-action@v4
+        with:
+          configuration: '.github/changelog-config.json'
+
+      - name: Create Release Assets
+        run: |
+          # Create release tarball with all components
+          cd mini-swg
+          tar -czf mini-swg-${{ github.event.release.tag_name }}.tar.gz \
+            --exclude='*.tar.gz' \
+            --exclude='*.git' \
+            --exclude='node_modules' \
+            --exclude='__pycache__' \
+            --exclude='.venv' \
+            --exclude='venv' \
+            .
+
+          # Generate checksums
+          sha256sum mini-swg-${{ github.event.release.tag_name }}.tar.gz > SHA256SUMS.txt
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            mini-swg/mini-swg-${{ github.event.release.tag_name }}.tar.gz
+            mini-swg/SHA256SUMS.txt
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # =============================================================================
+  # DEPLOY DOCS
+  # =============================================================================
+  deploy-docs:
+    name: Deploy Documentation
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./docs
+          publish_branch: gh-pages

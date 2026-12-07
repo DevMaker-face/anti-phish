@@ -1,0 +1,14 @@
+{
+  "template": "# {{version}} ({{date}})\n\n{{#each categories}}\n## {{category}}\n{{#each changes}}\n- {{this}}\n{{/each}}\n{{/each}}\n\n---\n",
+  "categories": [
+    { "title": "🚀 Features", "labels": ["feature", "enhancement"] },
+    { "title": "🐛 Bug Fixes", "labels": ["bug", "fix"] },
+    { "title": "🔒 Security", "labels": ["security", "vulnerability"] },
+    { "title": "📦 Dependencies", "labels": ["dependencies"] },
+    { "title": "📝 Documentation", "labels": ["documentation"] },
+    { "title": "🧹 Maintenance", "labels": ["maintenance", "refactor", "chore"] }
+  ],
+  "excludeLabels": ["skip-changelog"],
+  "header": "# Changelog\n\nAll notable changes to Mini-SWG will be documented in this file.\n\nThe format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),\nand this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\n",
+  "footer": "\n---\n*Generated automatically by [release-changelog-builder-action](https://github.com/mikepenz/release-changelog-builder-action)*"
+}

@@ -1,0 +1,71 @@
+# Mini-SWG CoreDNS Configuration
+# Custom plugins for threat intelligence integration
+
+.:53 {
+    # Logging
+    log
+    errors
+    
+    # Health check
+    health :8080
+    
+    # Metrics for Prometheus
+    prometheus :9153
+    
+    # Ready check
+    ready
+    
+    # Cache responses
+    cache 300 {
+        success 9984 300
+        denial 9984 60
+        prefetch 10 10% 300
+    }
+    
+    # RPZ (Response Policy Zone) - Blocklist integration
+    # This would be a custom plugin in production
+    # rpz /etc/coredns/rpz.db {
+    #     policy deny
+    #     reload 5m
+    # }
+    
+    # Forward to upstream with DNSSEC validation
+    forward . 1.1.1.1 8.8.8.8 9.9.9.9 {
+        prefer_udp
+        max_fails 2
+        health_check 5s
+        policy sequential
+    }
+    
+    # Loop detection
+    loop
+    
+    # Reload on config change
+    reload
+}
+
+# DoH (DNS over HTTPS) endpoint
+.:8053 {
+    log
+    errors
+    health :8081
+    prometheus :9154
+    
+    # DoH specific
+    doh ./certs/server.pem ./certs/server.key {
+        endpoint /dns-query
+    }
+    
+    cache 300
+    forward . 1.1.1.1 8.8.8.8 9.9.9.9
+    loop
+    reload
+}
+
+# Internal domains (if any)
+internal.example.com:53 {
+    log
+    errors
+    file /etc/coredns/internal.db
+    forward . 10.0.0.1 10.0.0.2
+}

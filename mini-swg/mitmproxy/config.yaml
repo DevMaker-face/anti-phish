@@ -1,0 +1,90 @@
+# mitmproxy configuration for Mini-SWG
+# Run with: mitmproxy --set confdir=/path/to/mitmproxy
+
+# Proxy settings
+listen_host: "0.0.0.0"
+listen_port: 8080
+mode: "regular"
+
+# SSL/TLS settings
+ssl_insecure: false
+ssl_verify_upstream_trusted_ca: true
+ssl_verify_upstream_trusted_confdir: "./ca"
+
+# Certificate authority
+ca_dir: "./ca"
+ca_cert: "./ca/mitmproxy-ca.pem"
+ca_key: "./ca/mitmproxy-ca-key.pem"
+ca_passphrase: ""  # Set in production
+
+# Certificate pinning exceptions (bypass MITM for these)
+# These destinations will be passed through without inspection
+pinning_exceptions:
+  # Microsoft 365
+  - "login.microsoftonline.com"
+  - "graph.microsoft.com"
+  - "*.microsoft.com"
+  - "*.office.com"
+  - "*.office365.com"
+  - "*.live.com"
+  - "*.outlook.com"
+  
+  # Google
+  - "accounts.google.com"
+  - "oauth2.googleapis.com"
+  - "*.google.com"
+  - "*.googleapis.com"
+  - "*.gstatic.com"
+  - "*.googleusercontent.com"
+  
+  # Apple
+  - "*.apple.com"
+  - "*.icloud.com"
+  - "*.mzstatic.com"
+  
+  # Financial (PCI-DSS)
+  - "*.chase.com"
+  - "*.bankofamerica.com"
+  - "*.wellsfargo.com"
+  - "*.citibank.com"
+  - "*.paypal.com"
+  
+  # Updates (certificate pinning)
+  - "*.windowsupdate.com"
+  - "*.microsoft.com"
+  - "*.apple.com"
+  - "*.google.com"
+  - "*.android.com"
+  - "*.googleapis.com"
+  
+  # Communication apps (often break with MITM)
+  - "*.slack.com"
+  - "*.discord.com"
+  - "*.zoom.us"
+  - "*.teams.microsoft.com"
+  - "*.signal.org"
+  - "*.telegram.org"
+  - "*.whatsapp.net"
+
+# Upstream proxy (optional)
+# upstream_proxy: "http://proxy.corp:8080"
+
+# Connection settings
+connection_timeout: 30
+keep_alive_timeout: 60
+
+# Logging
+verbosity: "info"
+flow_detail: 1
+
+# Add-ons
+scripts:
+  - "./scripts/tls_inspector.py"
+  - "./scripts/content_filter.py"
+  - "./scripts/dlp_scanner.py"
+  - "./scripts/opa_enforcer.py"
+
+# Web UI
+web_host: "0.0.0.0"
+web_port: 8081
+web_open_browser: false

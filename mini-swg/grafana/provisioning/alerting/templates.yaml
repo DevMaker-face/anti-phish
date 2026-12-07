@@ -1,0 +1,294 @@
+apiVersion: 1
+
+templates:
+  # =============================================================================
+  # TEMPLATE POR DEFECTO - Markdown para Telegram/Discord/Slack
+  # =============================================================================
+  - name: default.template
+    template: |
+      {{ define "default.message" }}
+      {{- if gt (len .Alerts.Firing) 0 }}
+      🚨 **{{ .Status | upper }}** - {{ .Alerts.Firing | len }} alerta(s) activa(s)
+      {{- else }}
+      ✅ **{{ .Status | upper }}** - {{ .Alerts.Resolved | len }} alerta(s) resuelta(s)
+      {{- end }}
+
+      {{ range .Alerts.Firing }}
+      ---
+      **📋 {{ .Labels.alertname }}** `{{ .Labels.severity | upper }}`
+      🕐 Iniciada: {{ .StartsAt.Format "2006-01-02 15:04:05" }}
+      🎯 Job: `{{ .Labels.job }}` | Instancia: `{{ .Labels.instance }}`
+      {{- if .Annotations.description }}
+      📝 {{ .Annotations.description }}
+      {{- end }}
+      {{- if .Annotations.runbook_url }}
+      🔗 [Runbook]({{ .Annotations.runbook_url }})
+      {{- end }}
+      {{- if .Annotations.dashboard_url }}
+      📊 [Dashboard]({{ .Annotations.dashboard_url }})
+      {{- end }}
+      {{- end }}
+
+      {{ range .Alerts.Resolved }}
+      ---
+      ✅ **Resuelta:** {{ .Labels.alertname }}
+      ⏱️ Duración: {{ .EndsAt.Sub .StartsAt | duration }}
+      {{- end }}
+      {{ end }}
+
+  # =============================================================================
+  # TEMPLATE EMAIL - HTML completo
+  # =============================================================================
+  - name: email.template
+    template: |
+      {{ define "email.html" }}
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+          .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; border-radius: 8px 8px 0 0; }
+          .critical { background: linear-gradient(135deg, #ff416c 0%, #ff4b2b 100%); }
+          .high { background: linear-gradient(135deg, #ffa500 0%, #ff4b2b 100%); }
+          .warning { background: linear-gradient(135deg, #ffd700 0%, #ff8c00 100%); }
+          .info { background: linear-gradient(135deg, #4ecdc4 0%, #44a08d 100%); }
+          .resolved { background: linear-gradient(135deg, #4ade80 0%, #22c55e 100%); }
+          .content { background: #f8f9fa; padding: 20px; border-radius: 0 0 8px 8px; border: 1px solid #e9ecef; border-top: none; }
+          .alert { background: white; border-left: 4px solid #667eea; padding: 15px; margin: 10px 0; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+          .alert.critical { border-color: #ef4444; }
+          .alert.high { border-color: #f97316; }
+          .alert.warning { border-color: #f59e0b; }
+          .alert.info { border-color: #3b82f6; }
+          .alert.resolved { border-color: #22c55e; }
+          .label { display: inline-block; background: #e9ecef; padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-right: 8px; }
+          .footer { text-align: center; color: #6c757d; font-size: 12px; margin-top: 20px; padding-top: 20px; border-top: 1px solid #e9ecef; }
+          a { color: #667eea; text-decoration: none; }
+          a:hover { text-decoration: underline; }
+          pre { background: #f1f3f4; padding: 10px; border-radius: 4px; overflow-x: auto; font-size: 13px; }
+        </style>
+      </head>
+      <body>
+        <div class="header {{ if eq .Status "firing" }}{{ .Alerts.Firing.0.Labels.severity }}{{ else }}resolved{{ end }}">
+          <h1 style="margin: 0;">{{ if eq .Status "firing" }}🚨 ALERTA ACTIVA{{ else }}✅ ALERTA RESUELTA{{ end }}</h1>
+          <p style="margin: 10px 0 0; opacity: 0.9;">Mini-SWG Security Gateway</p>
+        </div>
+        <div class="content">
+          <p><strong>Estado:</strong> {{ .Status | upper }} | <strong>Alertas:</strong> {{ if eq .Status "firing" }}{{ len .Alerts.Firing }}{{ else }}{{ len .Alerts.Resolved }}{{ end }}</p>
+          
+          {{ range .Alerts.Firing }}
+          <div class="alert {{ .Labels.severity }}">
+            <h3 style="margin: 0 0 10px;">{{ .Labels.alertname }}</h3>
+            <span class="label critical">{{ .Labels.severity | upper }}</span>
+            <span class="label">{{ .Labels.job }}</span>
+            <span class="label">{{ .Labels.instance }}</span>
+            <p style="margin: 10px 0;"><strong>Inicio:</strong> {{ .StartsAt.Format "2006-01-02 15:04:05" }}</p>
+            {{- if .Annotations.description }}
+            <p>{{ .Annotations.description }}</p>
+            {{- end }}
+            {{- if .Annotations.runbook_url }}
+            <p><a href="{{ .Annotations.runbook_url }}">📖 Ver Runbook</a></p>
+            {{- end }}
+            {{- if .Annotations.dashboard_url }}
+            <p><a href="{{ .Annotations.dashboard_url }}">📊 Ver Dashboard</a></p>
+            {{- end }}
+          </div>
+          {{ end }}
+
+          {{ range .Alerts.Resolved }}
+          <div class="alert resolved">
+            <h3 style="margin: 0 0 10px;">✅ {{ .Labels.alertname }}</h3>
+            <span class="label">RESUELTA</span>
+            <span class="label">{{ .Labels.severity }}</span>
+            <p style="margin: 10px 0;"><strong>Duración:</strong> {{ .EndsAt.Sub .StartsAt | duration }}</p>
+          </div>
+          {{ end }}
+
+          <div class="footer">
+            <p>Mini-SWG v1.0.0 | <a href="http://localhost:3000">Grafana</a> | <a href="http://localhost:9093">Alertmanager</a></p>
+            <p>Para silenciar: <a href="http://localhost:9093/#/silences">Alertmanager Silences</a></p>
+          </div>
+        </div>
+      </body>
+      </html>
+      {{ end }}
+
+      {{ define "email.text" }}
+      {{- if eq .Status "firing" }}
+      🚨 ALERTA ACTIVA - {{ len .Alerts.Firing }} alerta(s)
+      {{- else }}
+      ✅ ALERTA RESUELTA - {{ len .Alerts.Resolved }} alerta(s)
+      {{- end }}
+
+      {{ range .Alerts.Firing }}
+      ---
+      📋 {{ .Labels.alertname }} [{{ .Labels.severity | upper }}]
+      🎯 Job: {{ .Labels.job }} | Instancia: {{ .Labels.instance }}
+      🕐 Inicio: {{ .StartsAt.Format "2006-01-02 15:04:05" }}
+      {{- if .Annotations.description }}{{ .Annotations.description }}{{ end }}
+      {{- if .Annotations.runbook_url }}Runbook: {{ .Annotations.runbook_url }}{{ end }}
+      {{- end }}
+
+      {{ range .Alerts.Resolved }}
+      ---
+      ✅ Resuelta: {{ .Labels.alertname }} (Duración: {{ .EndsAt.Sub .StartsAt | duration }})
+      {{- end }}
+
+      Mini-SWG v1.0.0 - http://localhost:3000
+      {{ end }}
+
+  # =============================================================================
+  # TEMPLATE TELEGRAM - Markdown optimizado
+  # =============================================================================
+  - name: telegram.template
+    template: |
+      {{ define "telegram.message" }}
+      {{- if gt (len .Alerts.Firing) 0 }}
+      🚨 *{{ .Status | upper }}* - {{ len .Alerts.Firing }} alerta(s)
+      {{- else }}
+      ✅ *{{ .Status | upper }}* - {{ len .Alerts.Resolved }} resuelta(s)
+      {{- end }}
+
+      {{ range .Alerts.Firing }}
+      ───────────────
+      *{{ .Labels.alertname }}* `{{ .Labels.severity | upper }}`
+      🕐 {{ .StartsAt.Format "15:04:05" }}
+      🎯 `{{ .Labels.job }}` | `{{ .Labels.instance }}`
+      {{- if .Annotations.description }}
+      {{ .Annotations.description }}
+      {{- end }}
+      {{- if .Annotations.runbook_url }}
+      🔗 [Runbook]({{ .Annotations.runbook_url }})
+      {{- end }}
+      {{- end }}
+
+      {{ range .Alerts.Resolved }}
+      ───────────────
+      ✅ *Resuelta:* {{ .Labels.alertname }}
+      ⏱️ {{ .EndsAt.Sub .StartsAt | duration }}
+      {{- end }}
+
+      _Mini-SWG v1.0.0_
+      {{ end }}
+
+  # =============================================================================
+  # TEMPLATE DISCORD/SLACK - Embeds/Blocks
+  # =============================================================================
+  - name: discord.template
+    template: |
+      {{ define "discord.embed" }}
+      {
+        "embeds": [{
+          "title": "{{ if eq .Status "firing" }}🚨 Alerta Activa{{ else }}✅ Alerta Resuelta{{ end }}",
+          "description": "{{ range .Alerts.Firing }}{{ .Labels.alertname }} [{{ .Labels.severity }}]{{ "\n" }}{{ end }}{{ range .Alerts.Resolved }}✅ {{ .Labels.alertname }}{{ "\n" }}{{ end }}",
+          "color": {{ if eq .Status "firing" }}{{ if eq .Alerts.Firing.0.Labels.severity "critical" }}15158332{{ else if eq .Alerts.Firing.0.Labels.severity "high" }}16753920{{ else if eq .Alerts.Firing.0.Labels.severity "warning" }}16776960{{ else }}3447003{{ end }}{{ else }}3066993{{ end }},
+          "fields": [
+            {{ range .Alerts.Firing }}
+            {"name": "📋 {{ .Labels.alertname }}", "value": "Severidad: {{ .Labels.severity | upper }}\nJob: {{ .Labels.job }}\nInstancia: {{ .Labels.instance }}\nInicio: {{ .StartsAt.Format "2006-01-02 15:04:05" }}{{ if .Annotations.description }}\n{{ .Annotations.description }}{{ end }}", "inline": false},
+            {{ end }}
+            {{ range .Alerts.Resolved }}
+            {"name": "✅ {{ .Labels.alertname }}", "value": "Duración: {{ .EndsAt.Sub .StartsAt | duration }}", "inline": true},
+            {{ end }}
+          ],
+          "footer": {"text": "Mini-SWG v1.0.0"},
+          "timestamp": "{{ .Alerts.Firing.0.StartsAt.Format "2006-01-02T15:04:05Z" }}"
+        }]
+      }
+      {{ end }}
+
+  # =============================================================================
+  # TEMPLATE SLACK - Blocks
+  # =============================================================================
+  - name: slack.template
+    template: |
+      {{ define "slack.blocks" }}
+      [
+        {
+          "type": "header",
+          "text": {"type": "plain_text", "text": "{{ if eq .Status "firing" }}🚨 Alerta Activa{{ else }}✅ Alerta Resuelta{{ end }}", "emoji": true}
+        },
+        {
+          "type": "section",
+          "fields": [
+            {{ range .Alerts.Firing }}
+            {"type": "mrkdwn", "text": "*📋 {{ .Labels.alertname }}*"},
+            {"type": "mrkdwn", "text": "*Severidad:* {{ .Labels.severity | upper }}\n*Job:* {{ .Labels.job }}\n*Instancia:* {{ .Labels.instance }}\n*Inicio:* {{ .StartsAt.Format "15:04:05" }}{{ if .Annotations.description }}\n{{ .Annotations.description }}{{ end }}"},
+            {{ end }}
+          ]
+        },
+        {{ range .Alerts.Resolved }}
+        {
+          "type": "section",
+          "text": {"type": "mrkdwn", "text": "✅ *Resuelta:* {{ .Labels.alertname }}\n⏱️ Duración: {{ .EndsAt.Sub .StartsAt | duration }}"}
+        },
+        {{ end }}
+        {
+          "type": "context",
+          "elements": [{"type": "mrkdwn", "text": "Mini-SWG v1.0.0 | <http://localhost:3000|Grafana> | <http://localhost:9093|Alertmanager>"}]
+        }
+      ]
+      {{ end }}
+
+  # =============================================================================
+  # TEMPLATE WEBHOOK GENERICO (Pushover, Gotify, ntfy, Matrix)
+  # =============================================================================
+  - name: webhook.template
+    template: |
+      {{ define "webhook.json" }}
+      {
+        "status": "{{ .Status }}",
+        "timestamp": "{{ now.Format "2006-01-02T15:04:05Z" }}",
+        "source": "mini-swg",
+        "version": "1.0.0",
+        "alerts": [
+          {{ range .Alerts.Firing }}
+          {
+            "status": "firing",
+            "alertname": "{{ .Labels.alertname }}",
+            "severity": "{{ .Labels.severity }}",
+            "job": "{{ .Labels.job }}",
+            "instance": "{{ .Labels.instance }}",
+            "startsAt": "{{ .StartsAt.Format "2006-01-02T15:04:05Z" }}",
+            "annotations": {
+              {{ range $key, $value := .Annotations }}
+              "{{ $key }}": "{{ $value }}",
+              {{ end }}
+            },
+            "labels": {
+              {{ range $key, $value := .Labels }}
+              "{{ $key }}": "{{ $value }}",
+              {{ end }}
+            }
+          },
+          {{ end }}
+          {{ range .Alerts.Resolved }}
+          {
+            "status": "resolved",
+            "alertname": "{{ .Labels.alertname }}",
+            "severity": "{{ .Labels.severity }}",
+            "job": "{{ .Labels.job }}",
+            "instance": "{{ .Labels.instance }}",
+            "startsAt": "{{ .StartsAt.Format "2006-01-02T15:04:05Z" }}",
+            "endsAt": "{{ .EndsAt.Format "2006-01-02T15:04:05Z" }}",
+            "duration": "{{ .EndsAt.Sub .StartsAt | duration }}"
+          },
+          {{ end }}
+        ]
+      }
+      {{ end }}
+
+  # =============================================================================
+  # TEMPLATE PUSHOVER - Formato form-urlencoded
+  # =============================================================================
+  - name: pushover.template
+    template: |
+      {{ define "pushover.form" }}
+      token={{ .Annotations.pushover_token | default "APP_TOKEN" }}&
+      user={{ .Annotations.pushover_user | default "USER_KEY" }}&
+      title=Mini-SWG%20{{ if eq .Status "firing" }}🚨%20ALERTA{{ else }}✅%20RESUELTO{{ end }}&
+      message={{ range .Alerts.Firing }}{{ .Labels.alertname }}%20[{{ .Labels.severity | upper }}]%0AJob:%20{{ .Labels.job }}%0AInstancia:%20{{ .Labels.instance }}{{ if .Annotations.description }}%0A{{ .Annotations.description }}{{ end }}{{ end }}{{ range .Alerts.Resolved }}%0A✅%20Resuelta:%20{{ .Labels.alertname }}%20(Duraci%C3%B3n:%20{{ .EndsAt.Sub .StartsAt | duration }}){{ end }}&
+      priority={{ if eq .Alerts.Firing.0.Labels.severity "critical" }}2{{ else if eq .Alerts.Firing.0.Labels.severity "high" }}1{{ else }}0{{ end }}&
+      sound={{ if eq .Alerts.Firing.0.Labels.severity "critical" }}siren{{ else if eq .Alerts.Firing.0.Labels.severity "high" }}alien{{ else }}default{{ end }}&
+      url=http://localhost:3000&
+      url_title=Ver%20en%20Grafana
+      {{ end }}

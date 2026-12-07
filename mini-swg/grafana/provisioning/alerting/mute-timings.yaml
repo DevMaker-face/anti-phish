@@ -1,0 +1,56 @@
+apiVersion: 1
+
+muteTimings:
+  # =============================================================================
+  # VENTANAS DE MANTENIMIENTO PROGRAMADO
+  # =============================================================================
+  - name: maintenance-weekly
+    interval: weekly
+    weekdays: ['saturday']
+    timeRange:
+      startTime: '02:00'
+      endTime: '04:00'
+    description: "Ventana de mantenimiento semanal (sábados 2-4 AM)"
+
+  - name: maintenance-monthly
+    interval: monthly
+    monthdays: [1]
+    timeRange:
+      startTime: '03:00'
+      endTime: '05:00'
+    description: "Mantenimiento mensual (día 1, 3-5 AM)"
+
+  # =============================================================================
+  # HORARIO NO LABORAL (opcional - solo si no quieres alertas noches/fines)
+  # =============================================================================
+  - name: off-hours-weekdays
+    interval: daily
+    timeRange:
+      startTime: '22:00'
+      endTime: '07:00'
+    description: "Horario no laboral días laborables (opcional)"
+
+  - name: off-hours-weekend
+    interval: weekly
+    weekdays: ['saturday', 'sunday']
+    description: "Todo el fin de semana (opcional)"
+
+  # =============================================================================
+  # EVENTOS ESPECIALES
+  # =============================================================================
+  - name: deploy-window
+    interval: daily
+    timeRange:
+      startTime: '00:00'
+      endTime: '01:00'
+    description: "Ventana de despliegue automático (si aplica)"
+
+  # =============================================================================
+  # EJEMPLO: SILENCIO MANUAL TEMPORAL (se activa/desactiva desde UI)
+  # =============================================================================
+  - name: manual-silence
+    interval: once
+    timeRange:
+      startTime: '2024-01-01T00:00:00Z'
+      endTime: '2024-01-01T01:00:00Z'
+    description: "Silencio manual (configurar fechas reales desde UI)"

@@ -1,0 +1,87 @@
+redis:
+  addr: "redis:6379"
+  db: 0
+  key_prefix: "threat:"
+  enabled: true
+
+feeds:
+  - name: "phishtank"
+    url: "https://data.phishtank.com/data/online-valid.csv"
+    format: "csv"
+    column: 1
+    refresh: "6h"
+    enabled: true
+    tags: ["phishing", "verified", "community"]
+
+  - name: "openphish"
+    url: "https://openphish.com/feed.txt"
+    format: "txt"
+    refresh: "6h"
+    enabled: true
+    tags: ["phishing", "real-time"]
+
+  - name: "urlhaus"
+    url: "https://urlhaus.abuse.ch/downloads/csv_online/"
+    format: "csv"
+    column: 2
+    refresh: "1h"
+    enabled: true
+    tags: ["malware", "url", "payload"]
+
+  - name: "abuse_ch_feodo"
+    url: "https://feodotracker.abuse.ch/downloads/ipblocklist.csv"
+    format: "csv"
+    column: 0
+    refresh: "1h"
+    enabled: true
+    tags: ["botnet", "c2", "ip"]
+
+  - name: "abuse_ch_sslbl"
+    url: "https://sslbl.abuse.ch/blacklist/sslipblacklist.csv"
+    format: "csv"
+    column: 0
+    refresh: "1h"
+    enabled: true
+    tags: ["ssl", "malware", "ip"]
+
+  - name: "alienvault_otx"
+    url: "https://reputation.alienvault.com/reputation.data"
+    format: "txt"
+    refresh: "6h"
+    enabled: true
+    tags: ["reputation", "ip"]
+
+  # Additional feeds (uncomment to enable)
+  # - name: "spamhaus_drop"
+  #   url: "https://www.spamhaus.org/drop/drop.txt"
+  #   format: "txt"
+  #   refresh: "12h"
+  #   enabled: false
+  #   tags: ["spam", "hijacked", "ip"]
+
+  # - name: "blocklist_de"
+  #   url: "https://lists.blocklist.de/lists/all.txt"
+  #   format: "txt"
+  #   refresh: "12h"
+  #   enabled: false
+  #   tags: ["ssh", "bruteforce", "ip"]
+
+output:
+  redis_keys:
+    - "indicators:domain"
+    - "indicators:url"
+    - "indicators:ip"
+  file_path: "/data/threat-indicators.json"
+  format: "json"
+
+schedule:
+  interval: "1h"
+  start_delay: "10s"
+  jitter: "5m"
+
+enrichment:
+  enabled: false
+  whois_api: ""
+  virustotal_api: ""
+  abuse_ch_api: ""
+  cache_ttl: "24h"
