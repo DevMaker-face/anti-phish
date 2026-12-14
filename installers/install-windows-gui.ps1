@@ -412,12 +412,16 @@ function Show-Installing {
         # Paso 5: Iniciar servicios
         $script:installStatus.Text = "Iniciando servicios..."
         $script:installProgress.Value = 90
+        
+        # Crear directorio de logs
+        New-Item -ItemType Directory -Force -Path "$script:installPath\logs" | Out-Null
+        
         Push-Location "$script:installPath\mini-swg\content-api"
-        Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$script:installPath\logs\content-api.log" -RedirectStandardError "$script:installPath\logs\content-api.log" -WindowStyle Hidden
+        Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$script:installPath\logs\content-api.out.log" -RedirectStandardError "$script:installPath\logs\content-api.err.log" -WindowStyle Hidden
         Pop-Location
         
         Push-Location "$script:installPath\mini-swg\management-ui"
-        Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$script:installPath\logs\management-ui.log" -RedirectStandardError "$script:installPath\logs\management-ui.log" -WindowStyle Hidden
+        Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$script:installPath\logs\management-ui.out.log" -RedirectStandardError "$script:installPath\logs\management-ui.err.log" -WindowStyle Hidden
         Pop-Location
         
         $script:installProgress.Value = 100
