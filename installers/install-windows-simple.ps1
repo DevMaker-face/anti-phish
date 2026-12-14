@@ -1,7 +1,7 @@
 <# 
 Mini-SWG v1.0.0 - Instalador Simple para Windows (Sin Docker)
-Instala automáticamente todas las dependencias faltantes.
 Compatible con PowerShell 5.1 (Windows 10/11).
+Instala automáticamente todas las dependencias.
 #>
 
 $ErrorActionPreference = "Continue"
@@ -77,6 +77,13 @@ function Install-Package {
     return $false
 }
 
+function Refresh-Path {
+    # Refrescar el PATH para detectar comandos recién instalados
+    $currentPath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine)
+    $userPath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::User)
+    $env:Path = "$currentPath;$userPath"
+}
+
 # =============================================================================
 # BANNER
 # =============================================================================
@@ -107,6 +114,7 @@ if ($pythonCmd) {
 } else {
     Write-Info "Instalando Python 3..."
     Install-Package "Python.Python.3"
+    Start-Sleep -Seconds 3
     $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
     if (-not $pythonCmd) { $pythonCmd = Get-Command python3 -ErrorAction SilentlyContinue }
     if (-not $pythonCmd) {
@@ -146,6 +154,14 @@ if (Get-Command go -ErrorAction SilentlyContinue) {
 } else {
     Write-Info "Instalando Go..."
     Install-Package "Golang.Go"
+    Start-Sleep -Seconds 5
+    # Refrescar PATH para detectar Go recién instalado
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine) + ";" + [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::User)
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
+        Write-Warning "Go no se detectó automáticamente. Es posible que necesites reiniciar PowerShell."
+    } else {
+        Write-Success "Go detectado: $(go version)"
+    }
 }
 
 # Redis (opcional)
@@ -153,12 +169,14 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
     Write-Success "Redis encontrado"
 } else {
     Write-Info "Instalando Redis..."
-    Install-Package "Microsoft.Redis" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Install-Package "Redis.Redis" 2>$null
-    }
+    Install-Package "Redis.Redis" 2>$null
+    Start-Sleep -Seconds 3
+    # Refrescar PATH para detectar Redis recién instalado
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine) + ";" + [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::User)
     if (-not (Get-Command redis-server -ErrorAction SilentlyContinue)) {
         Write-Warning "Redis no se pudo instalar automáticamente. El sistema usará caché en memoria."
+    } else {
+        Write-Success "Redis detectado: $(redis-server --version)"
     }
 }
 
@@ -189,16 +207,27 @@ cd $INSTALL_DIR
 
 if (Test-Path "$INSTALL_DIR\.git") {
     Write-Info "Repositorio ya existe. Actualizando..."
-    git -C "$INSTALL_DIR" pull origin main 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "No se pudo actualizar el repositorio"
-    }
+    git -C "$INSTALL_DIR" pull origin main 2>$null || Write-Warning "No se pudo actualizar el repositorio"
 } else {
     Write-Info "Clonando repositorio..."
-    git clone --depth 1 "https://github.com/$REPO.git" "$INSTALL_DIR\temp-repo" 2>$null
-    if (Test-Path "$INSTALL_DIR\temp-repo") {
-        Move-Item "$INSTALL_DIR\temp-repo\*" "$INSTALL_DIR\" -Force 2>$null
-        Remove-Item "$INSTALL_DIR\temp-repo" -Recurse -Force 2>$null
+    git clone --depth 1 "https://github.com/$REPO.git" "$INSTALL_DIR\repo-temp" 2>$null
+    if (Test-Path "$INSTALL_DIR\repo-temp") {
+        # Buscar el directorio que contiene mini-swg/content-api/app/main.py
+        $repoRoot = Get-ChildItem -Path "$INSTALL_DIR\repo-temp" -Directory | Where-Object { Test-Path "$($_.FullName)\mini-swg\content-api\app\main.py" } | Select-Object -First 1
+        if (-not $repoRoot) {
+            # Si no hay subdirectorio, el contenido está directo en repo-temp
+            $repoRoot = Get-Item "$INSTALL_DIR\repo-temp"
+        }
+        
+        # Mover TODO el contenido del directorio padre al destino
+        # $repoRoot puede ser "anti-phish\mini-swg\", su padre es "anti-phish\"
+        $parentDir = Split-Path -Path $repoRoot.FullName -Parent
+        if ($parentDir) {
+            Get-ChildItem -Path "$parentDir" | Move-Item -Destination "$INSTALL_DIR\" -Force 2>$null
+        } else {
+            Get-ChildItem -Path "$repoRoot.FullName" | Move-Item -Destination "$INSTALL_DIR\" -Force 2>$null
+        }
+        Remove-Item "$INSTALL_DIR\repo-temp" -Recurse -Force 2>$null
         Write-Success "Código fuente descargado"
     } else {
         Write-Error "No se pudo clonar el repositorio. Verifica tu conexión a internet."
@@ -208,13 +237,14 @@ if (Test-Path "$INSTALL_DIR\.git") {
     }
 }
 
-# Verificar estructura
+# Verificar estructura - buscar main.py
 $contentApiPath = "$INSTALL_DIR\mini-swg\content-api\app\main.py"
 if (-not (Test-Path $contentApiPath)) {
     $foundFiles = Get-ChildItem -Path $INSTALL_DIR -Filter "main.py" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*content-api*" }
     if ($foundFiles) {
         Write-Warning "Estructura diferente detectada: $($foundFiles.FullName)"
         $contentApiPath = $foundFiles[0].FullName
+        # Ajustar INSTALL_DIR al padre de mini-swg
         $INSTALL_DIR = Split-Path -Path $foundFiles[0].DirectoryName -Parent 2>$null
         if (-not $INSTALL_DIR) { $INSTALL_DIR = Split-Path -Path $foundFiles[0].Directory -Parent 2>$null }
     } else {
@@ -224,7 +254,7 @@ if (-not (Test-Path $contentApiPath)) {
         exit 1
     }
 }
-Write-Success "Código fuente verificado correctamente"
+Write-Success "Código fuente verificado correctamente en: $INSTALL_DIR"
 
 # =============================================================================
 # PASO 3: Instalar dependencias Python
@@ -296,7 +326,7 @@ if (-not (Test-Path $caCert)) {
         if (Test-Path $caCert) {
             openssl pkcs12 -export -in $caCert -inkey $caKey `
                 -out "$caDir\mitmproxy-ca.p12" `
-                -passout pass: -name "Mini-SWG Root CA" 2>$null
+                -passout pass: -name "Mini-SWG Root CA" 2>$null || true
         }
     }
     
@@ -417,7 +447,7 @@ if (Test-Path $contentApi) {
     Push-Location "$INSTALL_DIR\mini-swg\content-api"
     Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$INSTALL_DIR\logs\content-api.out.log" -RedirectStandardError "$INSTALL_DIR\logs\content-api.err.log" -WindowStyle Hidden
     Pop-Location
-    Start-Sleep -Seconds 5
+    Start-Sleep -Seconds 8
     
     try {
         Invoke-RestMethod "http://127.0.0.1:8000/health" -TimeoutSec 5 -ErrorAction Stop | Out-Null
@@ -452,7 +482,7 @@ if (Test-Path $mgmtUi) {
 if (Get-Command redis-server -ErrorAction SilentlyContinue) {
     if (-not (redis-cli ping 2>$null)) {
         Write-Info "Iniciando Redis..."
-        redis-server --daemonize yes --save "" --appendonly no 2>$null
+        redis-server --daemonize yes --save "" --appendonly no 2>$null || true
     }
 }
 
