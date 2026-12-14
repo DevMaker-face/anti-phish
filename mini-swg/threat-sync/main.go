@@ -293,10 +293,14 @@ func initClients() {
 	}
 	
 	// HTTP client
+	// Validate certificates against system trust store.
+	// InsecureSkipVerify is intentionally omitted to enforce TLS validation.
 	httpClient = &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			TLSClientConfig: &tls.Config{
+				// InsecureSkipVerify omitted intentionally
+			},
 		},
 	}
 }

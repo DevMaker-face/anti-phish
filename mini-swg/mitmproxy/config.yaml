@@ -1,5 +1,13 @@
+# =============================================================================
 # mitmproxy configuration for Mini-SWG
+# =============================================================================
+# SECURITY NOTICE: This proxy performs TLS interception (MITM). You must install
+# the generated CA certificate on every client device that will use this proxy.
+# Only add domains to pinning_exceptions if they break with inspection (e.g.
+# certificate-pinned banking apps). Each exception reduces protection for that host.
+#
 # Run with: mitmproxy --set confdir=/path/to/mitmproxy
+# =============================================================================
 
 # Proxy settings
 listen_host: "0.0.0.0"
@@ -15,10 +23,11 @@ ssl_verify_upstream_trusted_confdir: "./ca"
 ca_dir: "./ca"
 ca_cert: "./ca/mitmproxy-ca.pem"
 ca_key: "./ca/mitmproxy-ca-key.pem"
-ca_passphrase: ""  # Set in production
+ca_passphrase: ""  # Set in production - protect this key!
 
 # Certificate pinning exceptions (bypass MITM for these)
-# These destinations will be passed through without inspection
+# These destinations will be passed through WITHOUT inspection.
+# KEEP THIS LIST MINIMAL - every exception is a blind spot.
 pinning_exceptions:
   # Microsoft 365
   - "login.microsoftonline.com"

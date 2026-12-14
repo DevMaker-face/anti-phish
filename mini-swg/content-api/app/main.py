@@ -299,9 +299,9 @@ async def analyze_ssl(domain: str) -> Dict[str, Any]:
         import socket
         from datetime import datetime
         
+        # Use default context: verifies certificates against system trust store.
+        # Certificate validation is enforced (no CERT_NONE / check_hostname=False).
         ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
         
         with socket.create_connection((domain, 443), timeout=5) as sock:
             with ctx.wrap_socket(sock, server_hostname=domain) as ssock:

@@ -454,10 +454,14 @@ func initWhitelist() {
 }
 
 func initHTTPClient() {
+	// Use system root CAs for certificate validation (no InsecureSkipVerify)
 	client = &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			TLSClientConfig: &tls.Config{
+				// InsecureSkipVerify is intentionally omitted to enforce
+				// certificate validation against system trust store.
+			},
 		},
 	}
 }

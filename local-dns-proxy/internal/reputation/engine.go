@@ -157,7 +157,12 @@ func NewReputationEngine(cfg Config) *ReputationEngine {
 		config: cfg,
 		httpClient: &http.Client{
 			Timeout: cfg.HTTPTimeout,
-			Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{
+					// Validate certificates against system trust store.
+					// InsecureSkipVerify is intentionally omitted.
+				},
+			},
 		},
 		dnsClient: &dns.Client{Timeout: 5 * time.Second},
 		cache: &sync.Map{}, cacheTTL: cfg.CacheTTL, whoisCache: &sync.Map{},
@@ -309,7 +314,7 @@ func (e *ReputationEngine) resolveCNAMEChain(domain string) ([]string, bool, str
 
 func (e *ReputationEngine) analyzeSSL(ctx context.Context, domain string) (*SSLInfo, error) {
 	dialer := &net.Dialer{Timeout: e.config.HTTPTimeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", domain+":443", &tls.Config{InsecureSkipVerify: true, ServerName: domain})
+	conn, err := tls.DialWithDialer(dialer, "tcp", domain+":443", &tls.Config{ServerName: domain})
 	if err != nil { return &SSLInfo{Valid: false}, nil }
 	defer conn.Close()
 
