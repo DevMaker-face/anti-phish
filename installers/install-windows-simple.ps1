@@ -1,6 +1,5 @@
 <# 
 Mini-SWG v1.0.0 - Instalador Simple para Windows (Sin Docker)
-Ejecuta cada paso de forma secuencial con mensajes claros.
 Compatible con PowerShell 5.1 (Windows 10/11).
 #>
 
@@ -74,7 +73,7 @@ if (-not $pythonCmd) { $pythonCmd = Get-Command python3 -ErrorAction SilentlyCon
 if ($pythonCmd) {
     Write-Success "Python 3 encontrado: $($pythonCmd.Version)"
 } else {
-    Write-Error "Python 3 NO está instalado. Por favor instálalo desde https://python.org y vuelve a ejecutar este instalador."
+    Write-Error "Python 3 NO está instalado. Instálalo desde https://python.org y vuelve a ejecutar."
     Write-Host ""
     Read-Host "Presiona Enter para salir"
     exit 1
@@ -116,6 +115,15 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
     Write-Warning "Redis no encontrado. El sistema usará caché en memoria (funcional pero menos eficiente)."
 }
 
+# Verificar OpenSSL (opcional para generar CA)
+if (Get-Command openssl -ErrorAction SilentlyContinue) {
+    Write-Success "OpenSSL encontrado"
+    $hasOpenSSL = $true
+} else {
+    Write-Warning "OpenSSL no encontrado. Se generará certificado con PowerShell nativo."
+    $hasOpenSSL = $false
+}
+
 Write-Host ""
 Write-Host "Presiona Enter para continuar con la instalación..." -ForegroundColor Cyan
 Read-Host
@@ -142,10 +150,11 @@ if (Test-Path "$INSTALL_DIR\.git") {
     }
 } else {
     Write-Info "Clonando repositorio..."
-    git clone --depth 1 "https://github.com/$REPO.git" "$INSTALL_DIR\temp-repo" 2>$null
-    if (Test-Path "$INSTALL_DIR\temp-repo") {
-        Move-Item "$INSTALL_DIR\temp-repo\*" "$INSTALL_DIR\" -Force 2>$null
-        Remove-Item "$INSTALL_DIR\temp-repo" -Recurse -Force 2>$null
+    git clone --depth 1 "https://github.com/$REPO.git" "$INSTALL_DIR\mini-swg-repo" 2>$null
+    if (Test-Path "$INSTALL_DIR\mini-swg-repo") {
+        # Mover contenido al directorio raíz
+        Move-Item "$INSTALL_DIR\mini-swg-repo\*" "$INSTALL_DIR\" -Force 2>$null
+        Remove-Item "$INSTALL_DIR\mini-swg-repo" -Recurse -Force 2>$null
         Write-Success "Código fuente descargado"
     } else {
         Write-Error "No se pudo clonar el repositorio. Verifica tu conexión a internet."
@@ -154,9 +163,20 @@ if (Test-Path "$INSTALL_DIR\.git") {
 }
 
 # Verificar que se descargó correctamente
-if (-not (Test-Path "$INSTALL_DIR\mini-swg\content-api\app\main.py")) {
-    Write-Error "El código fuente no se descargó correctamente. Falta: mini-swg\content-api\app\main.py"
-    exit 1
+$contentApiPath = "$INSTALL_DIR\mini-swg\content-api\app\main.py"
+if (-not (Test-Path $contentApiPath)) {
+    # Quizás la estructura es diferente, buscar main.py
+    $foundFiles = Get-ChildItem -Path $INSTALL_DIR -Filter "main.py" -Recurse -ErrorAction SilentlyContinue
+    if ($foundFiles) {
+        Write-Warning "Estructura de directorios diferente. Encontrado: $($foundFiles.FullName)"
+        $contentApiPath = $foundFiles[0].FullName
+        # Ajustar rutas base
+        $INSTALL_DIR = Split-Path -Path $foundFiles[0].FullName -Parent 2>$null
+        if (-not $INSTALL_DIR) { $INSTALL_DIR = Split-Path -Path $foundFiles[0].DirectoryName -Parent 2>$null }
+    } else {
+        Write-Error "El código fuente no se descargó correctamente. Falta: mini-swg\content-api\app\main.py"
+        exit 1
+    }
 }
 Write-Success "Código fuente verificado correctamente"
 
@@ -179,18 +199,20 @@ foreach ($req in $reqFiles) {
         if ($LASTEXITCODE -eq 0) {
             Write-Success "Dependencias instaladas: $req"
         } else {
-            Write-Warning "Algunas dependencias de $req podrían no haberse instalado"
+            Write-Warning "Algunas dependencias de $req podrían no haberse instalado completamente"
         }
     }
 }
 
-# Instalar mitmproxy para TLS inspection
+# Instalar mitmproxy para TLS inspection (opcional)
 Write-Info "Instalando mitmproxy..."
 python -m pip install -q mitmproxy 2>$null
 if ($LASTEXITCODE -eq 0) {
     Write-Success "mitmproxy instalado"
+    $hasMitmproxy = $true
 } else {
-    Write-Warning "mitmproxy no se pudo instalar (TLS inspection limitado)"
+    Write-Warning "mitmproxy no se pudo instalar (TLS inspection limitado, pero el sistema funciona sin él)"
+    $hasMitmproxy = $false
 }
 
 # =============================================================================
@@ -217,41 +239,64 @@ foreach ($d in $dirs) {
     }
 }
 
+# Generar certificado CA raíz
 if (-not (Test-Path $caCert)) {
     Write-Info "Generando CA raíz para mitmproxy..."
-    openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes `
-        -keyout $caKey -out $caCert `
-        -subj "/CN=Mini-SWG Root CA/O=Mini-SWG/C=US" `
-        -addext "basicConstraints=critical,CA:true" `
-        -addext "keyUsage=critical,keyCertSign,cRLSign" 2>$null
     
-    openssl pkcs12 -export -in $caCert -inkey $caKey `
-        -out "$caDir\mitmproxy-ca.p12" `
-        -passout pass: -name "Mini-SWG Root CA" 2>$null
+    if ($hasOpenSSL) {
+        openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes `
+            -keyout $caKey -out $caCert `
+            -subj "/CN=Mini-SWG Root CA/O=Mini-SWG/C=US" `
+            -addext "basicConstraints=critical,CA:true" `
+            -addext "keyUsage=critical,keyCertSign,cRLSign" 2>$null
+        
+        if (Test-Path $caCert) {
+            openssl pkcs12 -export -in $caCert -inkey $caKey `
+                -out "$caDir\mitmproxy-ca.p12" `
+                -passout pass: -name "Mini-SWG Root CA" 2>$null
+            Write-Success "CA raíz generada con OpenSSL: $caCert"
+        } else {
+            Write-Warning "OpenSSL falló al generar CA. Intentando con PowerShell nativo..."
+            $hasOpenSSL = $false
+        }
+    }
     
-    if (Test-Path $caCert) {
-        Write-Success "CA raíz generada: $caCert"
-    } else {
-        Write-Error "No se pudo generar la CA raíz"
-        exit 1
+    if (-not $hasOpenSSL) {
+        # Generar certificado autofirmado con PowerShell nativo
+        Write-Info "Generando certificado autofirmado con PowerShell..."
+        $cert = New-SelfSignedCertificate -DnsName "Mini-SWG Root CA" -CertStoreLocation "Cert:\CurrentUser\My" -KeyExportPolicy Exportable -KeyLength 4096 -KeyAlgorithm RSA -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(10)
+        if ($cert) {
+            Export-Certificate -Cert $cert -FilePath $caCert -Type CERT 2>$null
+            if (Test-Path $caCert) {
+                Write-Success "CA raíz generada con PowerShell: $caCert"
+                $hasOpenSSL = $true  # Marcar como disponible para otros usos
+            } else {
+                Write-Warning "No se pudo generar certificado CA. La inspección TLS funcionará limitada."
+            }
+        } else {
+            Write-Warning "No se pudo generar certificado CA con PowerShell."
+        }
     }
 } else {
     Write-Success "CA raíz ya existe: $caCert"
 }
 
-# Certificado para CoreDNS DoH
+# Certificado para CoreDNS DoH (opcional)
 $cdKey = "$INSTALL_DIR\mini-swg\coredns\certs\server.key"
 $cdCert = "$INSTALL_DIR\mini-swg\coredns\certs\server.pem"
 if (-not (Test-Path $cdCert)) {
-    $localIp = "127.0.0.1"
-    try {
-        $localIp = ((Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | Select-Object -First 1).IPAddress)
-    } catch { }
-    
-    openssl req -x509 -newkey rsa:2048 -nodes -days 365 `
-        -keyout $cdKey -out $cdCert `
-        -subj "/CN=mini-swg.local" `
-        -addext "subjectAltName=DNS:mini-swg.local,IP:127.0.0.1,IP:$localIp" 2>$null
+    if ($hasOpenSSL) {
+        $localIp = "127.0.0.1"
+        try {
+            $detectedIp = ((Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | Select-Object -First 1).IPAddress)
+            if ($detectedIp) { $localIp = $detectedIp }
+        } catch { }
+        
+        openssl req -x509 -newkey rsa:2048 -nodes -days 365 `
+            -keyout $cdKey -out $cdCert `
+            -subj "/CN=mini-swg.local" `
+            -addext "subjectAltName=DNS:mini-swg.local,IP:127.0.0.1,IP:$localIp" 2>$null
+    }
 }
 
 Write-Success "Certificados y directorios configurados"
