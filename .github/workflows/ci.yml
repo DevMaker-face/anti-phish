@@ -226,7 +226,7 @@ jobs:
       - name: Wait for Services
         run: |
           sleep 30
-          for svc in redis opa coredns dns-proxy mitmproxy content-api threat-sync prometheus grafana loki alertmanager; do
+          for svc in redis opa coredns dns-proxy mitmproxy content-api threat-sync management-ui prometheus grafana loki alertmanager; do
             for i in {1..30}; do
               if docker-compose ps "$svc" | grep -q "Up"; then break; fi
               sleep 2

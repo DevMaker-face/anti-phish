@@ -122,6 +122,37 @@ services:
           memory: 256M
 
   # =============================================================================
+  # MANAGEMENT UI (Professional Dashboard)
+  # =============================================================================
+  
+  management-ui:
+    build:
+      context: ./management-ui
+      dockerfile: Dockerfile
+    container_name: mini-swg-management-ui
+    environment:
+      - CONTENT_API_URL=http://content-api:8000
+      - OPA_URL=http://opa:8181
+      - PROMETHEUS_URL=http://prometheus:9090
+      - ALERTMANAGER_URL=http://alertmanager:9093
+      - LOKI_URL=http://loki:3100
+    ports:
+      - "8082:8082"
+    networks:
+      - mini-swg-net
+    depends_on:
+      - redis
+      - content-api
+      - opa
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 128M
+
+  # =============================================================================
   # THREAT INTELLIGENCE SYNC
   # =============================================================================
   
