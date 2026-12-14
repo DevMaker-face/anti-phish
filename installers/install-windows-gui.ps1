@@ -312,7 +312,8 @@ function Show-Config {
     $txtTgToken = New-Object System.Windows.Forms.TextBox
     $txtTgToken.Location = New-Object System.Drawing.Point(20, 180)
     $txtTgToken.Size = New-Object System.Drawing.Size(350, 25)
-    $txtTgToken.PlaceholderText = "Bot Token"
+    $txtTgToken.Text = "Bot Token"
+    $txtTgToken.ForeColor = [System.Drawing.Color]::Gray
     $txtTgToken.Enabled = $false
     $txtTgToken.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     $script:contentPanel.Controls.Add($txtTgToken)
