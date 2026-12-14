@@ -53,6 +53,13 @@ $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedSingle"
 $form.MaximizeBox = $false
 
+# Variables globales para el estado
+$script:currentStep = 1
+$script:installPath = "$env:USERPROFILE\mini-swg"
+$script:localIp = "127.0.0.1"
+$script:isInstalling = $false
+$script:termsAccepted = $false
+
 # Banner
 $banner = New-Object System.Windows.Forms.Label
 $banner.Location = New-Object System.Drawing.Point(25, 25)
@@ -112,17 +119,12 @@ $btnCancel.Text = "Cancelar"
 $btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 $form.Controls.Add($btnCancel)
 
-# Variables de estado
-$currentStep = 1
-$installPath = "$env:USERPROFILE\mini-swg"
-$localIp = "127.0.0.1"
-$isInstalling = $false
-
 # =============================================================================
 # FUNCIONES DE PASO
 # =============================================================================
 
 function Show-Welcome {
+    $script:currentStep = 1
     $stepLabel.Text = "Paso 1 de 7: Bienvenida"
     $btnBack.Enabled = $false
     $btnNext.Enabled = $false
@@ -144,13 +146,29 @@ function Show-Welcome {
     $chk.Text = "Acepto los terminos y condiciones (MIT License)"
     $chk.Checked = $false
     $chk.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $chk.Name = "chkTerms"
+    
+    # Evento del checkbox - habilitar/deshabilitar boton siguiente directamente
+    $chk.add_CheckStateChanged({
+        if ($chk.Checked) {
+            $btnNext.Enabled = $true
+            $btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+            $script:termsAccepted = $true
+            Write-Log "Terminos aceptados" "success"
+        } else {
+            $btnNext.Enabled = $false
+            $btnNext.BackColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+            $script:termsAccepted = $false
+            Write-Log "Terminos rechazados" "warning"
+        }
+    })
+    
     $contentPanel.Controls.Add($chk)
     
     Write-Log "Pagina de bienvenida cargada" "info"
 }
 
 function Show-SystemCheck {
+    $script:currentStep = 2
     $stepLabel.Text = "Paso 2 de 7: Verificacion del Sistema"
     $btnBack.Enabled = $true
     $btnNext.Enabled = $true
@@ -212,6 +230,7 @@ function Show-SystemCheck {
 }
 
 function Show-InstallPath {
+    $script:currentStep = 3
     $stepLabel.Text = "Paso 3 de 7: Carpeta de Instalacion"
     $btnBack.Enabled = $true
     $btnNext.Enabled = $true
@@ -230,7 +249,7 @@ function Show-InstallPath {
     $txtPath = New-Object System.Windows.Forms.TextBox
     $txtPath.Location = New-Object System.Drawing.Point(20, 50)
     $txtPath.Size = New-Object System.Drawing.Size(600, 25)
-    $txtPath.Text = $installPath
+    $txtPath.Text = $script:installPath
     $txtPath.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     $contentPanel.Controls.Add($txtPath)
     
@@ -247,18 +266,19 @@ function Show-InstallPath {
         $dlg.SelectedPath = $txtPath.Text
         if ($dlg.ShowDialog() -eq "OK") {
             $txtPath.Text = $dlg.SelectedPath
-            $global:installPath = $dlg.SelectedPath
+            $script:installPath = $dlg.SelectedPath
         }
     })
     
     $txtPath.Add_TextChanged({
-        $global:installPath = $txtPath.Text
+        $script:installPath = $txtPath.Text
     })
     
     Write-Log "Pagina de carpeta cargada" "info"
 }
 
 function Show-Config {
+    $script:currentStep = 4
     $stepLabel.Text = "Paso 4 de 7: Configuracion Inicial"
     $btnBack.Enabled = $true
     $btnNext.Enabled = $true
@@ -278,7 +298,7 @@ function Show-Config {
     $txtIp = New-Object System.Windows.Forms.TextBox
     $txtIp.Location = New-Object System.Drawing.Point(20, 45)
     $txtIp.Size = New-Object System.Drawing.Size(200, 25)
-    $txtIp.Text = $localIp
+    $txtIp.Text = $script:localIp
     $txtIp.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     $contentPanel.Controls.Add($txtIp)
     
@@ -315,15 +335,16 @@ function Show-Config {
     
     $chkTg.Add_CheckStateChanged({ $txtTgToken.Enabled = $chkTg.Checked })
     
-    $global:configIp = $txtIp
-    $global:configPass = $txtPass
-    $global:configTg = $chkTg
-    $global:configTgToken = $txtTgToken
+    $script:configIp = $txtIp
+    $script:configPass = $txtPass
+    $script:configTg = $chkTg
+    $script:configTgToken = $txtTgToken
     
     Write-Log "Pagina de configuracion cargada" "info"
 }
 
 function Show-Installing {
+    $script:currentStep = 5
     $stepLabel.Text = "Paso 5 de 7: Instalando..."
     $btnBack.Enabled = $false
     $btnNext.Enabled = $false
@@ -346,8 +367,8 @@ function Show-Installing {
     $lblStatus.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     $contentPanel.Controls.Add($lblStatus)
     
-    $global:installProgress = $progress
-    $global:installStatus = $lblStatus
+    $script:installProgress = $progress
+    $script:installStatus = $lblStatus
     
     # Ejecutar instalacion en background
     $job = {
@@ -405,11 +426,11 @@ function Show-Installing {
     $runspace.ApartmentState = "STA"
     $runspace.ThreadOptions = "ReuseThread"
     $runspace.Open()
-    $runspace.SessionStateProxy.SetVariable("path", $installPath)
-    $runspace.SessionStateProxy.SetVariable("ip", $localIp)
-    $runspace.SessionStateProxy.SetVariable("pass", $global:configPass.Text)
-    $runspace.SessionStateProxy.SetVariable("tg", $global:configTg.Checked)
-    $runspace.SessionStateProxy.SetVariable("tgToken", $global:configTgToken.Text)
+    $runspace.SessionStateProxy.SetVariable("path", $script:installPath)
+    $runspace.SessionStateProxy.SetVariable("ip", $script:localIp)
+    $runspace.SessionStateProxy.SetVariable("pass", $script:configPass.Text)
+    $runspace.SessionStateProxy.SetVariable("tg", $script:configTg.Checked)
+    $runspace.SessionStateProxy.SetVariable("tgToken", $script:configTgToken.Text)
     $runspace.SessionStateProxy.SetVariable("REPO", $REPO)
     $runspace.SessionStateProxy.SetVariable("installProgress", $progress)
     $runspace.SessionStateProxy.SetVariable("installStatus", $lblStatus)
@@ -439,6 +460,7 @@ function Show-Installing {
 }
 
 function Show-Finish {
+    $script:currentStep = 7
     $stepLabel.Text = "Paso 7 de 7: Finalizado"
     $btnBack.Enabled = $false
     $btnNext.Text = "Cerrar"
@@ -457,7 +479,7 @@ function Show-Finish {
     $info = New-Object System.Windows.Forms.Label
     $info.Location = New-Object System.Drawing.Point(20, 70)
     $info.Size = New-Object System.Drawing.Size(700, 220)
-    $info.Text = "Servicios disponibles:`n• Management UI: http://127.0.0.1:8082`n• Content API:   http://127.0.0.1:8000/health`n• DNS Proxy:     127.0.0.1:5353`n`nCarpeta de instalacion: $installPath`nLogs: $installPath\logs\`n`nProximos pasos:`n1. Configura el DNS de tus dispositivos a tu IP en puerto 5353`n2. Instala la CA raiz en cada dispositivo`n3. Abre http://127.0.0.1:8082 para gestion"
+    $info.Text = "Servicios disponibles:`n• Management UI: http://127.0.0.1:8082`n• Content API:   http://127.0.0.1:8000/health`n• DNS Proxy:     127.0.0.1:5353`n`nCarpeta de instalacion: $script:installPath`nLogs: $script:installPath\logs\`n`nProximos pasos:`n1. Configura el DNS de tus dispositivos a tu IP en puerto 5353`n2. Instala la CA raiz en cada dispositivo`n3. Abre http://127.0.0.1:8082 para gestion"
     $info.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     $contentPanel.Controls.Add($info)
     
@@ -469,51 +491,45 @@ function Show-Finish {
 # =============================================================================
 
 $btnNext.Add_Click({
-    if ($isInstalling) { return }
+    if ($script:isInstalling) { return }
     
-    # Verificar si el checkbox de terminos esta marcado (solo en paso 1)
-    if ($currentStep -eq 1) {
-        $chkTerms = $contentPanel.Controls["chkTerms"]
-        if ($chkTerms -ne $null -and -not $chkTerms.Checked) {
+    # En paso 1, verificar que se aceptaron los terminos
+    if ($script:currentStep -eq 1) {
+        if (-not $script:termsAccepted) {
             Write-Log "Debes aceptar los terminos para continuar" "error"
             return
         }
     }
     
-    switch ($currentStep) {
+    switch ($script:currentStep) {
         1 { 
-            $currentStep = 2
             Show-SystemCheck
         }
         2 { 
-            $currentStep = 3
             Show-InstallPath
         }
         3 { 
-            $currentStep = 4
             Show-Config
         }
         4 { 
-            $localIp = $global:configIp.Text
-            $currentStep = 5
-            $isInstalling = $true
+            $script:localIp = $script:configIp.Text
+            $script:isInstalling = $true
             Show-Installing
         }
         5 { 
-            $currentStep = 6
             Show-Finish
         }
         6 { 
             $form.Close()
         }
     }
-    Write-Log "Paso $currentStep completado" "success"
+    Write-Log "Paso $script:currentStep completado" "success"
 })
 
 $btnBack.Add_Click({
-    if ($isInstalling) { return }
-    $currentStep--
-    switch ($currentStep) {
+    if ($script:isInstalling) { return }
+    $script:currentStep--
+    switch ($script:currentStep) {
         1 { Show-Welcome }
         2 { Show-SystemCheck }
         3 { Show-InstallPath }
@@ -522,7 +538,7 @@ $btnBack.Add_Click({
 })
 
 $btnCancel.Add_Click({
-    if ($isInstalling) {
+    if ($script:isInstalling) {
         $result = [System.Windows.Forms.MessageBox]::Show("¿Cancelar la instalacion?", "Confirmar", "YesNo", "Question")
         if ($result -eq "Yes") { $form.Close() }
     } else {
