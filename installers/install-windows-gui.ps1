@@ -21,7 +21,6 @@ function Write-Log {
     param([string]$Message, [string]$Type = "info")
     $timestamp = Get-Date -Format "HH:mm:ss"
     if ($logBox) {
-        $logBox.SelectionColor = [System.Drawing.Color]::FromArgb(96, 165, 250)
         $logBox.AppendText("[$timestamp] $Message`n")
         $logBox.SelectionStart = $logBox.Text.Length
         $logBox.ScrollToCaret()
@@ -87,7 +86,7 @@ $logBox.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
 $logBox.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
 $form.Controls.Add($logBox)
 
-# Botones inferiores - mas grandes y visibles
+# Botones inferiores
 $btnBack = New-Object System.Windows.Forms.Button
 $btnBack.Location = New-Object System.Drawing.Point(550, 725)
 $btnBack.Size = New-Object System.Drawing.Size(130, 45)
@@ -102,7 +101,7 @@ $btnNext.Size = New-Object System.Drawing.Size(135, 45)
 $btnNext.Text = "Siguiente >"
 $btnNext.Enabled = $false
 $btnNext.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
-$btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$btnNext.BackColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
 $btnNext.ForeColor = [System.Drawing.Color]::White
 $form.Controls.Add($btnNext)
 
@@ -118,7 +117,6 @@ $currentStep = 1
 $installPath = "$env:USERPROFILE\mini-swg"
 $localIp = "127.0.0.1"
 $isInstalling = $false
-$termsAccepted = $false
 
 # =============================================================================
 # FUNCIONES DE PASO
@@ -129,7 +127,7 @@ function Show-Welcome {
     $btnBack.Enabled = $false
     $btnNext.Enabled = $false
     $btnNext.Text = "Siguiente >"
-    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
     
     $contentPanel.Controls.Clear()
     
@@ -146,15 +144,7 @@ function Show-Welcome {
     $chk.Text = "Acepto los terminos y condiciones (MIT License)"
     $chk.Checked = $false
     $chk.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $chk.add_CheckStateChanged({
-        $global:termsAccepted = $chk.Checked
-        if ($chk.Checked) {
-            $btnNext.Enabled = $true
-            Write-Log "Terminos aceptados" "success"
-        } else {
-            $btnNext.Enabled = $false
-        }
-    })
+    $chk.Name = "chkTerms"
     $contentPanel.Controls.Add($chk)
     
     Write-Log "Pagina de bienvenida cargada" "info"
@@ -481,12 +471,17 @@ function Show-Finish {
 $btnNext.Add_Click({
     if ($isInstalling) { return }
     
+    # Verificar si el checkbox de terminos esta marcado (solo en paso 1)
+    if ($currentStep -eq 1) {
+        $chkTerms = $contentPanel.Controls["chkTerms"]
+        if ($chkTerms -ne $null -and -not $chkTerms.Checked) {
+            Write-Log "Debes aceptar los terminos para continuar" "error"
+            return
+        }
+    }
+    
     switch ($currentStep) {
         1 { 
-            if (-not $global:termsAccepted) {
-                Write-Log "Debes aceptar los terminos para continuar" "error"
-                return
-            }
             $currentStep = 2
             Show-SystemCheck
         }
