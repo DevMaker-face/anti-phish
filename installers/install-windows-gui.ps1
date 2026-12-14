@@ -17,6 +17,18 @@ function Write-LogFile {
 
 Write-LogFile "=== Iniciando Mini-SWG Installer v$VERSION ===" "INFO"
 
+function Write-Log {
+    param([string]$Message, [string]$Type = "info")
+    $timestamp = Get-Date -Format "HH:mm:ss"
+    if ($logBox) {
+        $logBox.SelectionColor = [System.Drawing.Color]::FromArgb(96, 165, 250)
+        $logBox.AppendText("[$timestamp] $Message`n")
+        $logBox.SelectionStart = $logBox.Text.Length
+        $logBox.ScrollToCaret()
+    }
+    Write-LogFile $Message $Type
+}
+
 try {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
 } catch {
