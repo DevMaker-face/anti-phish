@@ -375,7 +375,7 @@ function Show-Installing {
     
     # Ejecutar instalacion en background
     $job = {
-        param($path, $ip, $pass, $tg, $tgToken)
+        param($path, $ip, $pass, $tg, $tgToken, $repo)
         
         try {
             # Asegurar que path no sea nulo
@@ -390,7 +390,7 @@ function Show-Installing {
             $script:installStatus.Text = "Descargando codigo fuente..."
             $script:installProgress.Value = 30
             if (-not (Test-Path "$path\.git")) {
-                git clone --depth 1 "https://github.com/$using:REPO.git" "$path\temp" 2>$null
+                git clone --depth 1 "https://github.com/$repo.git" "$path\temp" 2>$null
                 Move-Item "$path\temp\*" "$path\" -Force 2>$null
                 Remove-Item "$path\temp" -Recurse -Force 2>$null
             }
@@ -439,7 +439,7 @@ function Show-Installing {
     $runspace.SessionStateProxy.SetVariable("pass", $script:configPass.Text)
     $runspace.SessionStateProxy.SetVariable("tg", $script:configTg.Checked)
     $runspace.SessionStateProxy.SetVariable("tgToken", $script:configTgToken.Text)
-    $runspace.SessionStateProxy.SetVariable("REPO", $REPO)
+    $runspace.SessionStateProxy.SetVariable("repo", $REPO)
     $runspace.SessionStateProxy.SetVariable("installProgress", $progress)
     $runspace.SessionStateProxy.SetVariable("installStatus", $lblStatus)
     $powershell = [powershell]::Create()
