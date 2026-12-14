@@ -49,7 +49,7 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\install-windows-gui.ps1"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\install-windows-gui.ps1"""; Description: "Lanzar Mini-SWG Instalador"; Flags: nowait postinstall skipifsilent
+Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoExit -File ""{app}\install-windows-gui.ps1"""; Description: "Lanzar Mini-SWG Instalador"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
