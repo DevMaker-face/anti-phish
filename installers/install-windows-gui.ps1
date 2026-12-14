@@ -355,10 +355,34 @@ function Show-Installing {
     $script:installStatus = $lblStatus
     
     # Ejecutar instalacion en background
+    # Validar que installPath no sea nulo
+    if ([string]::IsNullOrWhiteSpace($script:installPath)) {
+        $script:installPath = "$env:USERPROFILE\mini-swg"
+        Write-Log "installPath era nulo, usando valor por defecto: $script:installPath" "warning"
+    }
+    
+    # Validar configIp
+    if ($script:configIp -eq $null -or [string]::IsNullOrWhiteSpace($script:configIp.Text)) {
+        $script:localIp = "127.0.0.1"
+    } else {
+        $script:localIp = $script:configIp.Text
+    }
+    
+    # Validar configPass
+    if ($script:configPass -eq $null -or [string]::IsNullOrWhiteSpace($script:configPass.Text)) {
+        $script:configPass.Text = "miniswg123"
+    }
+    
+    # Ejecutar instalacion en background
     $job = {
         param($path, $ip, $pass, $tg, $tgToken)
         
         try {
+            # Asegurar que path no sea nulo
+            if ([string]::IsNullOrWhiteSpace($path)) {
+                $path = "$env:USERPROFILE\mini-swg"
+            }
+            
             $script:installStatus.Text = "Creando directorios..."
             $script:installProgress.Value = 10
             New-Item -ItemType Directory -Force -Path $path | Out-Null
