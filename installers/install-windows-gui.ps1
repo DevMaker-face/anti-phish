@@ -355,117 +355,84 @@ function Show-Installing {
     $script:installProgress = $progress
     $script:installStatus = $lblStatus
     
-    # Ejecutar instalacion en background
-    # Validar que installPath no sea nulo
-    if ([string]::IsNullOrWhiteSpace($script:installPath)) {
-        $script:installPath = "$env:USERPROFILE\mini-swg"
-        Write-Log "installPath era nulo, usando valor por defecto: $script:installPath" "warning"
-    }
+    Write-Log "Instalacion iniciada" "info"
     
-    # Validar configIp
-    if ($script:configIp -eq $null -or [string]::IsNullOrWhiteSpace($script:configIp.Text)) {
-        $script:localIp = "127.0.0.1"
-    } else {
-        $script:localIp = $script:configIp.Text
-    }
-    
-    # Validar configPass
-    if ($script:configPass -eq $null -or [string]::IsNullOrWhiteSpace($script:configPass.Text)) {
-        $script:configPass.Text = "miniswg123"
-    }
-    
-    # Ejecutar instalacion en background
-    $job = {
-        param($path, $ip, $pass, $tg, $tgToken, $repo)
+    try {
+        # Validar installPath
+        if ([string]::IsNullOrWhiteSpace($script:installPath)) {
+            $script:installPath = "$env:USERPROFILE\mini-swg"
+            Write-Log "installPath era nulo, usando valor por defecto: $script:installPath" "warning"
+        }
         
-        try {
-            # Asegurar que path no sea nulo
-            if ([string]::IsNullOrWhiteSpace($path)) {
-                $path = "$env:USERPROFILE\mini-swg"
-            }
-            
-            $script:installStatus.Text = "Creando directorios..."
-            $script:installProgress.Value = 10
-            New-Item -ItemType Directory -Force -Path $path | Out-Null
-            
-            $script:installStatus.Text = "Descargando codigo fuente..."
-            $script:installProgress.Value = 30
-            if (-not (Test-Path "$path\.git")) {
-                git clone --depth 1 "https://github.com/$repo.git" "$path\temp" 2>$null
-                Move-Item "$path\temp\*" "$path\" -Force 2>$null
-                Remove-Item "$path\temp" -Recurse -Force 2>$null
-            }
-            
-            $script:installStatus.Text = "Instalando dependencias Python..."
-            $script:installProgress.Value = 50
-            python -m pip install -q -r "$path\mini-swg\content-api\requirements.txt" 2>$null
-            python -m pip install -q -r "$path\mini-swg\management-ui\requirements.txt" 2>$null
-            python -m pip install -q mitmproxy 2>$null
-            
-            $script:installStatus.Text = "Configurando entorno..."
-            $script:installProgress.Value = 70
-            $envFile = "$path\mini-swg\.env"
-            if (Test-Path "$path\mini-swg\.env.example") {
-                Copy-Item "$path\mini-swg\.env.example" $envFile
-                $content = Get-Content $envFile -Raw
-                $content = $content -replace '^GF_SERVER_ROOT_URL=.*', "GF_SERVER_ROOT_URL=http://$ip:3000"
-                $content = $content -replace '^GF_SECURITY_ADMIN_PASSWORD=.*', "GF_SECURITY_ADMIN_PASSWORD=$pass"
-                $content | Set-Content $envFile
-            }
-            
-            $script:installStatus.Text = "Iniciando servicios..."
-            $script:installProgress.Value = 90
-            Push-Location "$path\mini-swg\content-api"
-            Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$path\logs\content-api.log" -RedirectStandardError "$path\logs\content-api.log" -WindowStyle Hidden
-            Pop-Location
-            
-            Push-Location "$path\mini-swg\management-ui"
-            Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$path\logs\management-ui.log" -RedirectStandardError "$path\logs\management-ui.log" -WindowStyle Hidden
-            Pop-Location
-            
-            $script:installProgress.Value = 100
-            $script:installStatus.Text = "¡Instalacion completada!"
-        } catch {
-            $script:installStatus.Text = "Error: $($_.Exception.Message)"
-            Write-LogFile "ERROR en instalacion: $($_.Exception.Message)" "ERROR"
-        }
-    }
-    
-    $runspace = [runspacefactory]::CreateRunspace()
-    $runspace.ApartmentState = "STA"
-    $runspace.ThreadOptions = "ReuseThread"
-    $runspace.Open()
-    $runspace.SessionStateProxy.SetVariable("path", $script:installPath)
-    $runspace.SessionStateProxy.SetVariable("ip", $script:localIp)
-    $runspace.SessionStateProxy.SetVariable("pass", $script:configPass.Text)
-    $runspace.SessionStateProxy.SetVariable("tg", $script:configTg.Checked)
-    $runspace.SessionStateProxy.SetVariable("tgToken", $script:configTgToken.Text)
-    $runspace.SessionStateProxy.SetVariable("repo", $REPO)
-    $runspace.SessionStateProxy.SetVariable("installProgress", $progress)
-    $runspace.SessionStateProxy.SetVariable("installStatus", $lblStatus)
-    $powershell = [powershell]::Create()
-    $powershell.Runspace = $runspace
-    $powershell.AddScript($job)
-    $asyncResult = $powershell.BeginInvoke()
-    
-    $timer = New-Object System.Windows.Forms.Timer
-    $timer.Interval = 1000
-    $timer.Add_Tick({
-        if (-not $asyncResult.IsCompleted) {
+        # Validar configIp
+        if ($script:configIp -eq $null -or [string]::IsNullOrWhiteSpace($script:configIp.Text)) {
+            $script:localIp = "127.0.0.1"
         } else {
-            $timer.Stop()
-            try { $powershell.EndInvoke($asyncResult) } catch {}
-            $powershell.Dispose()
-            $runspace.Dispose()
-            $script:btnNext.Text = "Finalizar"
-            $script:btnNext.Enabled = $true
-            $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
-            Write-Log "Instalacion completada" "success"
+            $script:localIp = $script:configIp.Text
         }
-    })
-    $timer.Start()
-    
-    Write-Log "Instalacion iniciada en segundo plano" "info"
+        
+        # Validar configPass
+        if ($script:configPass -eq $null -or [string]::IsNullOrWhiteSpace($script:configPass.Text)) {
+            $script:configPass.Text = "miniswg123"
+        }
+        
+        # Paso 1: Crear directorios
+        $script:installStatus.Text = "Creando directorios..."
+        $script:installProgress.Value = 10
+        New-Item -ItemType Directory -Force -Path $script:installPath | Out-Null
+        
+        # Paso 2: Descargar código
+        $script:installStatus.Text = "Descargando código fuente..."
+        $script:installProgress.Value = 30
+        if (-not (Test-Path "$script:installPath\.git")) {
+            git clone --depth 1 "https://github.com/$REPO.git" "$script:installPath\temp" 2>$null
+            Move-Item "$script:installPath\temp\*" "$script:installPath\" -Force 2>$null
+            Remove-Item "$script:installPath\temp" -Recurse -Force 2>$null
+        }
+        
+        # Paso 3: Dependencias Python
+        $script:installStatus.Text = "Instalando dependencias Python..."
+        $script:installProgress.Value = 50
+        python -m pip install -q -r "$script:installPath\mini-swg\content-api\requirements.txt" 2>$null
+        python -m pip install -q -r "$script:installPath\mini-swg\management-ui\requirements.txt" 2>$null
+        python -m pip install -q mitmproxy 2>$null
+        
+        # Paso 4: Configurar .env
+        $script:installStatus.Text = "Configurando entorno..."
+        $script:installProgress.Value = 70
+        $envFile = "$script:installPath\mini-swg\.env"
+        if (Test-Path "$script:installPath\mini-swg\.env.example") {
+            Copy-Item "$script:installPath\mini-swg\.env.example" $envFile
+            $content = Get-Content $envFile -Raw
+            $content = $content -replace '^GF_SERVER_ROOT_URL=.*', "GF_SERVER_ROOT_URL=http://$script:localIp:3000"
+            $content = $content -replace '^GF_SECURITY_ADMIN_PASSWORD=.*', "GF_SECURITY_ADMIN_PASSWORD=$script:configPass.Text"
+            $content | Set-Content $envFile
+        }
+        
+        # Paso 5: Iniciar servicios
+        $script:installStatus.Text = "Iniciando servicios..."
+        $script:installProgress.Value = 90
+        Push-Location "$script:installPath\mini-swg\content-api"
+        Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$script:installPath\logs\content-api.log" -RedirectStandardError "$script:installPath\logs\content-api.log" -WindowStyle Hidden
+        Pop-Location
+        
+        Push-Location "$script:installPath\mini-swg\management-ui"
+        Start-Process python -ArgumentList "app/main.py" -RedirectStandardOutput "$script:installPath\logs\management-ui.log" -RedirectStandardError "$script:installPath\logs\management-ui.log" -WindowStyle Hidden
+        Pop-Location
+        
+        $script:installProgress.Value = 100
+        $script:installStatus.Text = "¡Instalación completada!"
+        $script:btnNext.Text = "Finalizar"
+        $script:btnNext.Enabled = $true
+        $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
+        Write-Log "Instalación completada" "success"
+    } catch {
+        $script:installStatus.Text = "Error: $($_.Exception.Message)"
+        Write-LogFile "ERROR en instalación: $($_.Exception.Message)" "ERROR"
+        $script:btnNext.Text = "Reintentar"
+        $script:btnNext.Enabled = $true
+        $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(239, 68, 68)
+    }
 }
 
 function Show-Finish {
