@@ -11,7 +11,6 @@
 #define MyAppExeName "mini-swg-installer.exe"
 
 [Setup]
-AppId={{{E4F2A1B3-C5D6-4E7F-8A9B-0C1D2E3F4A5B}}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -41,17 +40,13 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 ; Instalador PowerShell GUI
 Source: "install-windows-gui.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
-; Código fuente de Mini-SWG (descargado también durante la instalación, pero incluyemos lo esencial)
-Source: "..\mini-swg\*"; DestDir: "{app}\mini-swg"; Flags: ignoreversion recursesubdirs createsubdirs
-
-; Scripts de utilidad
-Source: "verify-install.ps1"; DestDir: "{app}"; Flags: ignoreversion
+; Script de verificación
+Source: "verify-install.ps1"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; (verificar si existe, si no se omite)
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\install-windows-gui.ps1"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{desktop}\{#MyAppName}"; Filename: "{app}\install-windows-gui.ps1"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\install-windows-gui.ps1"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
