@@ -22,7 +22,7 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=../LICENSE
 OutputDir=installers/dist
-OutputBaseFilename=mini-swg-installer-v{#MyAppVersion}-windows
+OutputBaseFilename=mini-swg-setup-v{#MyAppVersion}-windows
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -49,7 +49,7 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\install-windows-gui.ps1"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{app}\install-windows-gui.ps1"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\install-windows-gui.ps1"""; Description: "Lanzar Mini-SWG Instalador"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
