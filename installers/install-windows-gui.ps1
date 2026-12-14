@@ -20,10 +20,10 @@ Write-LogFile "=== Iniciando Mini-SWG Installer v$VERSION ===" "INFO"
 function Write-Log {
     param([string]$Message, [string]$Type = "info")
     $timestamp = Get-Date -Format "HH:mm:ss"
-    if ($logBox) {
-        $logBox.AppendText("[$timestamp] $Message`n")
-        $logBox.SelectionStart = $logBox.Text.Length
-        $logBox.ScrollToCaret()
+    if ($script:logBox) {
+        $script:logBox.AppendText("[$timestamp] $Message`n")
+        $script:logBox.SelectionStart = $script:logBox.Text.Length
+        $script:logBox.ScrollToCaret()
     }
     Write-LogFile $Message $Type
 }
@@ -46,78 +46,77 @@ try {
 # FORMULARIO PRINCIPAL
 # =============================================================================
 
-$form = New-Object System.Windows.Forms.Form
-$form.Text = "Mini-SWG v$VERSION - Instalador"
-$form.Size = New-Object System.Drawing.Size(850, 850)
-$form.StartPosition = "CenterScreen"
-$form.FormBorderStyle = "FixedSingle"
-$form.MaximizeBox = $false
+$script:form = New-Object System.Windows.Forms.Form
+$script:form.Text = "Mini-SWG v$VERSION - Instalador"
+$script:form.Size = New-Object System.Drawing.Size(850, 850)
+$script:form.StartPosition = "CenterScreen"
+$script:form.FormBorderStyle = "FixedSingle"
+$script:form.MaximizeBox = $false
 
-# Variables globales para el estado
+# Variables de estado
 $script:currentStep = 1
 $script:installPath = "$env:USERPROFILE\mini-swg"
 $script:localIp = "127.0.0.1"
 $script:isInstalling = $false
-$script:termsAccepted = $false
 
 # Banner
-$banner = New-Object System.Windows.Forms.Label
-$banner.Location = New-Object System.Drawing.Point(25, 25)
-$banner.Size = New-Object System.Drawing.Size(780, 90)
-$banner.Text = "Mini-SWG v$VERSION - Secure Web Gateway`nProteccion anti-phishing personal - Zero Cost, Zero Cloud"
-$banner.Font = New-Object System.Drawing.Font("Consolas", 11)
-$banner.ForeColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
-$form.Controls.Add($banner)
+$script:banner = New-Object System.Windows.Forms.Label
+$script:banner.Location = New-Object System.Drawing.Point(25, 25)
+$script:banner.Size = New-Object System.Drawing.Size(780, 90)
+$script:banner.Text = "Mini-SWG v$VERSION - Secure Web Gateway`nProteccion anti-phishing personal - Zero Cost, Zero Cloud"
+$script:banner.Font = New-Object System.Drawing.Font("Consolas", 11)
+$script:banner.ForeColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$script:form.Controls.Add($script:banner)
 
 # Paso actual
-$stepLabel = New-Object System.Windows.Forms.Label
-$stepLabel.Location = New-Object System.Drawing.Point(25, 125)
-$stepLabel.Size = New-Object System.Drawing.Size(780, 30)
-$stepLabel.Text = "Paso 1 de 7: Bienvenida"
-$stepLabel.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-$form.Controls.Add($stepLabel)
+$script:stepLabel = New-Object System.Windows.Forms.Label
+$script:stepLabel.Location = New-Object System.Drawing.Point(25, 125)
+$script:stepLabel.Size = New-Object System.Drawing.Size(780, 30)
+$script:stepLabel.Text = "Paso 1 de 7: Bienvenida"
+$script:stepLabel.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+$script:form.Controls.Add($script:stepLabel)
 
 # Contenido
-$contentPanel = New-Object System.Windows.Forms.Panel
-$contentPanel.Location = New-Object System.Drawing.Point(25, 165)
-$contentPanel.Size = New-Object System.Drawing.Size(780, 420)
-$contentPanel.BorderStyle = "FixedSingle"
-$form.Controls.Add($contentPanel)
+$script:contentPanel = New-Object System.Windows.Forms.Panel
+$script:contentPanel.Location = New-Object System.Drawing.Point(25, 165)
+$script:contentPanel.Size = New-Object System.Drawing.Size(780, 420)
+$script:contentPanel.BorderStyle = "FixedSingle"
+$script:form.Controls.Add($script:contentPanel)
 
 # Log area
-$logBox = New-Object System.Windows.Forms.RichTextBox
-$logBox.Location = New-Object System.Drawing.Point(25, 600)
-$logBox.Size = New-Object System.Drawing.Size(780, 110)
-$logBox.ReadOnly = $true
-$logBox.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
-$logBox.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-$form.Controls.Add($logBox)
+$script:logBox = New-Object System.Windows.Forms.RichTextBox
+$script:logBox.Location = New-Object System.Drawing.Point(25, 600)
+$script:logBox.Size = New-Object System.Drawing.Size(780, 110)
+$script:logBox.ReadOnly = $true
+$script:logBox.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+$script:logBox.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+$script:form.Controls.Add($script:logBox)
 
 # Botones inferiores
-$btnBack = New-Object System.Windows.Forms.Button
-$btnBack.Location = New-Object System.Drawing.Point(550, 725)
-$btnBack.Size = New-Object System.Drawing.Size(130, 45)
-$btnBack.Text = "< Atras"
-$btnBack.Enabled = $false
-$btnBack.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-$form.Controls.Add($btnBack)
+$script:btnBack = New-Object System.Windows.Forms.Button
+$script:btnBack.Location = New-Object System.Drawing.Point(550, 725)
+$script:btnBack.Size = New-Object System.Drawing.Size(130, 45)
+$script:btnBack.Text = "< Atras"
+$script:btnBack.Enabled = $false
+$script:btnBack.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$script:form.Controls.Add($script:btnBack)
 
-$btnNext = New-Object System.Windows.Forms.Button
-$btnNext.Location = New-Object System.Drawing.Point(690, 725)
-$btnNext.Size = New-Object System.Drawing.Size(135, 45)
-$btnNext.Text = "Siguiente >"
-$btnNext.Enabled = $false
-$btnNext.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
-$btnNext.BackColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-$btnNext.ForeColor = [System.Drawing.Color]::White
-$form.Controls.Add($btnNext)
+$script:btnNext = New-Object System.Windows.Forms.Button
+$script:btnNext.Location = New-Object System.Drawing.Point(690, 725)
+$script:btnNext.Size = New-Object System.Drawing.Size(135, 45)
+$script:btnNext.Text = "Siguiente >"
+$script:btnNext.Enabled = $true
+$script:btnNext.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+$script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$script:btnNext.ForeColor = [System.Drawing.Color]::White
+$script:form.Controls.Add($script:btnNext)
 
-$btnCancel = New-Object System.Windows.Forms.Button
-$btnCancel.Location = New-Object System.Drawing.Point(25, 725)
-$btnCancel.Size = New-Object System.Drawing.Size(130, 45)
-$btnCancel.Text = "Cancelar"
-$btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-$form.Controls.Add($btnCancel)
+$script:btnCancel = New-Object System.Windows.Forms.Button
+$script:btnCancel.Location = New-Object System.Drawing.Point(25, 725)
+$script:btnCancel.Size = New-Object System.Drawing.Size(130, 45)
+$script:btnCancel.Text = "Cancelar"
+$script:btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$script:form.Controls.Add($script:btnCancel)
 
 # =============================================================================
 # FUNCIONES DE PASO
@@ -125,20 +124,20 @@ $form.Controls.Add($btnCancel)
 
 function Show-Welcome {
     $script:currentStep = 1
-    $stepLabel.Text = "Paso 1 de 7: Bienvenida"
-    $btnBack.Enabled = $false
-    $btnNext.Enabled = $false
-    $btnNext.Text = "Siguiente >"
-    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
+    $script:stepLabel.Text = "Paso 1 de 7: Bienvenida"
+    $script:btnBack.Enabled = $false
+    $script:btnNext.Enabled = $true
+    $script:btnNext.Text = "Siguiente >"
+    $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
     
-    $contentPanel.Controls.Clear()
+    $script:contentPanel.Controls.Clear()
     
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Location = New-Object System.Drawing.Point(20, 20)
     $lbl.Size = New-Object System.Drawing.Size(700, 120)
     $lbl.Text = "Mini-SWG es un Secure Web Gateway personal que protege contra phishing, malware y robo de credenciales. Funciona en tu propio equipo sin costo mensual y sin depender de proveedores externos.`n`nRequisitos minimos: Windows 10/11, 4GB RAM, 10GB espacio libre."
     $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 11)
-    $contentPanel.Controls.Add($lbl)
+    $script:contentPanel.Controls.Add($lbl)
     
     $chk = New-Object System.Windows.Forms.CheckBox
     $chk.Location = New-Object System.Drawing.Point(20, 160)
@@ -146,49 +145,34 @@ function Show-Welcome {
     $chk.Text = "Acepto los terminos y condiciones (MIT License)"
     $chk.Checked = $false
     $chk.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    
-    # Evento del checkbox - habilitar/deshabilitar boton siguiente directamente
-    $chk.add_CheckStateChanged({
-        if ($chk.Checked) {
-            $btnNext.Enabled = $true
-            $btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
-            $script:termsAccepted = $true
-            Write-Log "Terminos aceptados" "success"
-        } else {
-            $btnNext.Enabled = $false
-            $btnNext.BackColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-            $script:termsAccepted = $false
-            Write-Log "Terminos rechazados" "warning"
-        }
-    })
-    
-    $contentPanel.Controls.Add($chk)
+    $chk.Name = "chkTerms"
+    $script:contentPanel.Controls.Add($chk)
     
     Write-Log "Pagina de bienvenida cargada" "info"
 }
 
 function Show-SystemCheck {
     $script:currentStep = 2
-    $stepLabel.Text = "Paso 2 de 7: Verificacion del Sistema"
-    $btnBack.Enabled = $true
-    $btnNext.Enabled = $true
-    $btnNext.Text = "Siguiente >"
-    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $script:stepLabel.Text = "Paso 2 de 7: Verificacion del Sistema"
+    $script:btnBack.Enabled = $true
+    $script:btnNext.Enabled = $true
+    $script:btnNext.Text = "Siguiente >"
+    $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
     
-    $contentPanel.Controls.Clear()
+    $script:contentPanel.Controls.Clear()
     
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Location = New-Object System.Drawing.Point(20, 20)
     $lbl.Size = New-Object System.Drawing.Size(700, 30)
     $lbl.Text = "Verificando componentes del sistema..."
     $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($lbl)
+    $script:contentPanel.Controls.Add($lbl)
     
     $list = New-Object System.Windows.Forms.ListBox
     $list.Location = New-Object System.Drawing.Point(20, 60)
     $list.Size = New-Object System.Drawing.Size(700, 240)
     $list.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($list)
+    $script:contentPanel.Controls.Add($list)
     
     # Verificar Python
     $py = Get-Command python -ErrorAction SilentlyContinue
@@ -231,34 +215,34 @@ function Show-SystemCheck {
 
 function Show-InstallPath {
     $script:currentStep = 3
-    $stepLabel.Text = "Paso 3 de 7: Carpeta de Instalacion"
-    $btnBack.Enabled = $true
-    $btnNext.Enabled = $true
-    $btnNext.Text = "Siguiente >"
-    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $script:stepLabel.Text = "Paso 3 de 7: Carpeta de Instalacion"
+    $script:btnBack.Enabled = $true
+    $script:btnNext.Enabled = $true
+    $script:btnNext.Text = "Siguiente >"
+    $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
     
-    $contentPanel.Controls.Clear()
+    $script:contentPanel.Controls.Clear()
     
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Location = New-Object System.Drawing.Point(20, 20)
     $lbl.Size = New-Object System.Drawing.Size(700, 20)
     $lbl.Text = "Selecciona donde instalar Mini-SWG:"
     $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($lbl)
+    $script:contentPanel.Controls.Add($lbl)
     
     $txtPath = New-Object System.Windows.Forms.TextBox
     $txtPath.Location = New-Object System.Drawing.Point(20, 50)
     $txtPath.Size = New-Object System.Drawing.Size(600, 25)
     $txtPath.Text = $script:installPath
     $txtPath.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($txtPath)
+    $script:contentPanel.Controls.Add($txtPath)
     
     $btnBrowse = New-Object System.Windows.Forms.Button
     $btnBrowse.Location = New-Object System.Drawing.Point(630, 48)
     $btnBrowse.Size = New-Object System.Drawing.Size(110, 28)
     $btnBrowse.Text = "Examinar..."
     $btnBrowse.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-    $contentPanel.Controls.Add($btnBrowse)
+    $script:contentPanel.Controls.Add($btnBrowse)
     
     $btnBrowse.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -279,13 +263,13 @@ function Show-InstallPath {
 
 function Show-Config {
     $script:currentStep = 4
-    $stepLabel.Text = "Paso 4 de 7: Configuracion Inicial"
-    $btnBack.Enabled = $true
-    $btnNext.Enabled = $true
-    $btnNext.Text = "Siguiente >"
-    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $script:stepLabel.Text = "Paso 4 de 7: Configuracion Inicial"
+    $script:btnBack.Enabled = $true
+    $script:btnNext.Enabled = $true
+    $script:btnNext.Text = "Siguiente >"
+    $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
     
-    $contentPanel.Controls.Clear()
+    $script:contentPanel.Controls.Clear()
     
     # IP
     $lblIp = New-Object System.Windows.Forms.Label
@@ -293,14 +277,14 @@ function Show-Config {
     $lblIp.Size = New-Object System.Drawing.Size(200, 20)
     $lblIp.Text = "IP del servidor:"
     $lblIp.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($lblIp)
+    $script:contentPanel.Controls.Add($lblIp)
     
     $txtIp = New-Object System.Windows.Forms.TextBox
     $txtIp.Location = New-Object System.Drawing.Point(20, 45)
     $txtIp.Size = New-Object System.Drawing.Size(200, 25)
     $txtIp.Text = $script:localIp
     $txtIp.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($txtIp)
+    $script:contentPanel.Controls.Add($txtIp)
     
     # Grafana password
     $lblPass = New-Object System.Windows.Forms.Label
@@ -308,14 +292,14 @@ function Show-Config {
     $lblPass.Size = New-Object System.Drawing.Size(200, 20)
     $lblPass.Text = "Contrasena de Grafana:"
     $lblPass.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($lblPass)
+    $script:contentPanel.Controls.Add($lblPass)
     
     $txtPass = New-Object System.Windows.Forms.TextBox
     $txtPass.Location = New-Object System.Drawing.Point(20, 110)
     $txtPass.Size = New-Object System.Drawing.Size(200, 25)
     $txtPass.Text = "miniswg123"
     $txtPass.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($txtPass)
+    $script:contentPanel.Controls.Add($txtPass)
     
     # Telegram
     $chkTg = New-Object System.Windows.Forms.CheckBox
@@ -323,7 +307,7 @@ function Show-Config {
     $chkTg.Size = New-Object System.Drawing.Size(250, 25)
     $chkTg.Text = "Habilitar alertas Telegram"
     $chkTg.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($chkTg)
+    $script:contentPanel.Controls.Add($chkTg)
     
     $txtTgToken = New-Object System.Windows.Forms.TextBox
     $txtTgToken.Location = New-Object System.Drawing.Point(20, 180)
@@ -331,7 +315,7 @@ function Show-Config {
     $txtTgToken.PlaceholderText = "Bot Token"
     $txtTgToken.Enabled = $false
     $txtTgToken.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($txtTgToken)
+    $script:contentPanel.Controls.Add($txtTgToken)
     
     $chkTg.Add_CheckStateChanged({ $txtTgToken.Enabled = $chkTg.Checked })
     
@@ -345,27 +329,27 @@ function Show-Config {
 
 function Show-Installing {
     $script:currentStep = 5
-    $stepLabel.Text = "Paso 5 de 7: Instalando..."
-    $btnBack.Enabled = $false
-    $btnNext.Enabled = $false
-    $btnNext.Text = "Instalando..."
-    $btnNext.BackColor = [System.Drawing.Color]::Gray
+    $script:stepLabel.Text = "Paso 5 de 7: Instalando..."
+    $script:btnBack.Enabled = $false
+    $script:btnNext.Enabled = $false
+    $script:btnNext.Text = "Instalando..."
+    $script:btnNext.BackColor = [System.Drawing.Color]::Gray
     
-    $contentPanel.Controls.Clear()
+    $script:contentPanel.Controls.Clear()
     
     $progress = New-Object System.Windows.Forms.ProgressBar
     $progress.Location = New-Object System.Drawing.Point(20, 100)
     $progress.Size = New-Object System.Drawing.Size(700, 30)
     $progress.Minimum = 0
     $progress.Maximum = 100
-    $contentPanel.Controls.Add($progress)
+    $script:contentPanel.Controls.Add($progress)
     
     $lblStatus = New-Object System.Windows.Forms.Label
     $lblStatus.Location = New-Object System.Drawing.Point(20, 145)
     $lblStatus.Size = New-Object System.Drawing.Size(700, 25)
     $lblStatus.Text = "Iniciando instalacion..."
     $lblStatus.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($lblStatus)
+    $script:contentPanel.Controls.Add($lblStatus)
     
     $script:installProgress = $progress
     $script:installStatus = $lblStatus
@@ -448,9 +432,9 @@ function Show-Installing {
             try { $powershell.EndInvoke($asyncResult) } catch {}
             $powershell.Dispose()
             $runspace.Dispose()
-            $btnNext.Text = "Finalizar"
-            $btnNext.Enabled = $true
-            $btnNext.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
+            $script:btnNext.Text = "Finalizar"
+            $script:btnNext.Enabled = $true
+            $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
             Write-Log "Instalacion completada" "success"
         }
     })
@@ -461,27 +445,27 @@ function Show-Installing {
 
 function Show-Finish {
     $script:currentStep = 7
-    $stepLabel.Text = "Paso 7 de 7: Finalizado"
-    $btnBack.Enabled = $false
-    $btnNext.Text = "Cerrar"
-    $btnNext.Enabled = $true
-    $btnNext.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
+    $script:stepLabel.Text = "Paso 7 de 7: Finalizado"
+    $script:btnBack.Enabled = $false
+    $script:btnNext.Text = "Cerrar"
+    $script:btnNext.Enabled = $true
+    $script:btnNext.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
     
-    $contentPanel.Controls.Clear()
+    $script:contentPanel.Controls.Clear()
     
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Location = New-Object System.Drawing.Point(20, 20)
     $lbl.Size = New-Object System.Drawing.Size(700, 40)
     $lbl.Text = "¡Mini-SWG esta instalado y funcionando!"
     $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 13, [System.Drawing.FontStyle]::Bold)
-    $contentPanel.Controls.Add($lbl)
+    $script:contentPanel.Controls.Add($lbl)
     
     $info = New-Object System.Windows.Forms.Label
     $info.Location = New-Object System.Drawing.Point(20, 70)
     $info.Size = New-Object System.Drawing.Size(700, 220)
     $info.Text = "Servicios disponibles:`n• Management UI: http://127.0.0.1:8082`n• Content API:   http://127.0.0.1:8000/health`n• DNS Proxy:     127.0.0.1:5353`n`nCarpeta de instalacion: $script:installPath`nLogs: $script:installPath\logs\`n`nProximos pasos:`n1. Configura el DNS de tus dispositivos a tu IP en puerto 5353`n2. Instala la CA raiz en cada dispositivo`n3. Abre http://127.0.0.1:8082 para gestion"
     $info.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-    $contentPanel.Controls.Add($info)
+    $script:contentPanel.Controls.Add($info)
     
     Write-Log "Pagina de finalizacion cargada" "info"
 }
@@ -490,13 +474,23 @@ function Show-Finish {
 # EVENTOS DE BOTONES
 # =============================================================================
 
-$btnNext.Add_Click({
+$script:btnNext.Add_Click({
     if ($script:isInstalling) { return }
     
     # En paso 1, verificar que se aceptaron los terminos
     if ($script:currentStep -eq 1) {
-        if (-not $script:termsAccepted) {
-            Write-Log "Debes aceptar los terminos para continuar" "error"
+        # Buscar el checkbox de terminos en el panel
+        $chkTerms = $null
+        foreach ($ctrl in $script:contentPanel.Controls) {
+            if ($ctrl.Name -eq "chkTerms") {
+                $chkTerms = $ctrl
+                break
+            }
+        }
+        
+        if ($chkTerms -ne $null -and -not $chkTerms.Checked) {
+            Write-Log "DEBES ACEPTAR LOS TERMINOS Y CONDICIONES para continuar" "error"
+            [System.Windows.Forms.MessageBox]::Show("Debes aceptar los terminos y condiciones (MIT License) para continuar.", "Terminos requeridos", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
             return
         }
     }
@@ -520,13 +514,13 @@ $btnNext.Add_Click({
             Show-Finish
         }
         6 { 
-            $form.Close()
+            $script:form.Close()
         }
     }
     Write-Log "Paso $script:currentStep completado" "success"
 })
 
-$btnBack.Add_Click({
+$script:btnBack.Add_Click({
     if ($script:isInstalling) { return }
     $script:currentStep--
     switch ($script:currentStep) {
@@ -537,12 +531,12 @@ $btnBack.Add_Click({
     }
 })
 
-$btnCancel.Add_Click({
+$script:btnCancel.Add_Click({
     if ($script:isInstalling) {
         $result = [System.Windows.Forms.MessageBox]::Show("¿Cancelar la instalacion?", "Confirmar", "YesNo", "Question")
-        if ($result -eq "Yes") { $form.Close() }
+        if ($result -eq "Yes") { $script:form.Close() }
     } else {
-        $form.Close()
+        $script:form.Close()
     }
 })
 
@@ -551,4 +545,4 @@ $btnCancel.Add_Click({
 # =============================================================================
 Show-Welcome
 Write-Log "Instalador iniciado" "info"
-[void]$form.ShowDialog()
+[void]$script:form.ShowDialog()
