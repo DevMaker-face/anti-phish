@@ -28,7 +28,6 @@ try {
     Write-LogFile "System.Windows.Forms cargado correctamente" "INFO"
 } catch {
     Write-LogFile "ERROR cargando System.Windows.Forms: $($_.Exception.Message)" "ERROR"
-    # Intentar continuar de todas formas
 }
 
 try {
@@ -114,7 +113,7 @@ try {
     $btnBack = New-Object System.Windows.Forms.Button
     $btnBack.Location = New-Object System.Drawing.Point(460, 560)
     $btnBack.Size = New-Object System.Drawing.Size(90, 30)
-    $btnBack.Text = "< Atrás"
+    $btnBack.Text = "< Atras"
     $btnBack.Enabled = $false
     $form.Controls.Add($btnBack)
 
@@ -151,19 +150,13 @@ try {
         $lbl = New-Object System.Windows.Forms.Label
         $lbl.Location = New-Object System.Drawing.Point(20, 20)
         $lbl.Size = New-Object System.Drawing.Size(600, 100)
-        $lbl.Text = @"
-Mini-SWG es un Secure Web Gateway personal que protege contra phishing,
-malware y robo de credenciales. Funciona en tu propio equipo sin costo
-mensual y sin depender de proveedores externos.
-
-Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
-"@
+        $lbl.Text = "Mini-SWG es un Secure Web Gateway personal que protege contra phishing, malware y robo de credenciales. Funciona en tu propio equipo sin costo mensual y sin depender de proveedores externos.`n`nRequisitos minimos: Windows 10/11, 4GB RAM, 10GB espacio libre."
         $contentPanel.Controls.Add($lbl)
         
         $chk = New-Object System.Windows.Forms.CheckBox
         $chk.Location = New-Object System.Drawing.Point(20, 130)
         $chk.Size = New-Object System.Drawing.Size(300, 20)
-        $chk.Text = "Acepto los términos y condiciones (MIT License)"
+        $chk.Text = "Acepto los terminos y condiciones (MIT License)"
         $chk.Checked = $false
         $contentPanel.Controls.Add($chk)
         
@@ -176,7 +169,7 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
     }
 
     function Show-SystemCheck {
-        $stepLabel.Text = "Paso 2 de 7: Verificación del Sistema"
+        $stepLabel.Text = "Paso 2 de 7: Verificacion del Sistema"
         $btnBack.Enabled = $true
         $btnNext.Enabled = $true
         
@@ -197,48 +190,51 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
         $py = Get-Command python -ErrorAction SilentlyContinue
         if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
         if ($py) {
-            $list.Items.Add("✓ Python 3: $($py.Version)")
+            $pyVersion = $py.Version
+            $list.Items.Add("[OK] Python 3: $pyVersion")
             Write-Log "Python 3 detectado" "success"
         } else {
-            $list.Items.Add("✗ Python 3 no encontrado - Requerido")
+            $list.Items.Add("[X] Python 3 no encontrado - Requerido")
             Write-Log "Python 3 no encontrado" "error"
         }
         
         # Verificar Git
         if (Get-Command git -ErrorAction SilentlyContinue) {
-            $list.Items.Add("✓ Git: $(git --version)")
+            $gitVersion = git --version
+            $list.Items.Add("[OK] Git: $gitVersion")
             Write-Log "Git detectado" "success"
         } else {
-            $list.Items.Add("⚠ Git no encontrado - Se usará descarga directa")
+            $list.Items.Add("[!] Git no encontrado - Se usara descarga directa")
             Write-Log "Git no encontrado" "warning"
         }
         
         # Verificar Go
         if (Get-Command go -ErrorAction SilentlyContinue) {
-            $list.Items.Add("✓ Go: $(go version)")
+            $goVersion = go version
+            $list.Items.Add("[OK] Go: $goVersion")
             Write-Log "Go detectado" "success"
         } else {
-            $list.Items.Add("⚠ Go no encontrado - Componentes Go omitidos")
+            $list.Items.Add("[!] Go no encontrado - Componentes Go omitidos")
             Write-Log "Go no encontrado" "warning"
         }
         
         # Verificar Redis
         if (Get-Command redis-server -ErrorAction SilentlyContinue) {
-            $list.Items.Add("✓ Redis: Disponible")
+            $list.Items.Add("[OK] Redis: Disponible")
         } else {
-            $list.Items.Add("⚠ Redis no opcional - Modo en memoria")
+            $list.Items.Add("[!] Redis no opcional - Modo en memoria")
         }
     }
 
     function Show-InstallPath {
-        $stepLabel.Text = "Paso 3 de 7: Carpeta de Instalación"
+        $stepLabel.Text = "Paso 3 de 7: Carpeta de Instalacion"
         
         $contentPanel.Controls.Clear()
         
         $lbl = New-Object System.Windows.Forms.Label
         $lbl.Location = New-Object System.Drawing.Point(20, 20)
         $lbl.Size = New-Object System.Drawing.Size(600, 20)
-        $lbl.Text = "Selecciona dónde instalar Mini-SWG:"
+        $lbl.Text = "Selecciona donde instalar Mini-SWG:"
         $contentPanel.Controls.Add($lbl)
         
         $txtPath = New-Object System.Windows.Forms.TextBox
@@ -255,7 +251,7 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
         
         $btnBrowse.Add_Click({
             $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-            $dlg.Description = "Seleccionar carpeta de instalación"
+            $dlg.Description = "Seleccionar carpeta de instalacion"
             $dlg.SelectedPath = $txtPath.Text
             if ($dlg.ShowDialog() -eq "OK") {
                 $txtPath.Text = $dlg.SelectedPath
@@ -269,7 +265,7 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
     }
 
     function Show-Config {
-        $stepLabel.Text = "Paso 4 de 7: Configuración Inicial"
+        $stepLabel.Text = "Paso 4 de 7: Configuracion Inicial"
         
         $contentPanel.Controls.Clear()
         
@@ -290,7 +286,7 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
         $lblPass = New-Object System.Windows.Forms.Label
         $lblPass.Location = New-Object System.Drawing.Point(20, 75)
         $lblPass.Size = New-Object System.Drawing.Size(200, 20)
-        $lblPass.Text = "Contraseña de Grafana:"
+        $lblPass.Text = "Contrasena de Grafana:"
         $contentPanel.Controls.Add($lblPass)
         
         $txtPass = New-Object System.Windows.Forms.TextBox
@@ -315,7 +311,7 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
         
         $chkTg.Add_CheckStateChanged({ $txtTgToken.Enabled = $chkTg.Checked })
         
-        # Guardar configuración
+        # Guardar configuracion
         $global:configIp = $txtIp
         $global:configPass = $txtPass
         $global:configTg = $chkTg
@@ -339,13 +335,13 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
         $lblStatus = New-Object System.Windows.Forms.Label
         $lblStatus.Location = New-Object System.Drawing.Point(20, 140)
         $lblStatus.Size = New-Object System.Drawing.Size(600, 25)
-        $lblStatus.Text = "Iniciando instalación..."
+        $lblStatus.Text = "Iniciando instalacion..."
         $contentPanel.Controls.Add($lblStatus)
         
         $global:installProgress = $progress
         $global:installStatus = $lblStatus
         
-        # Ejecutar instalación en background
+        # Ejecutar instalacion en background
         $job = {
             param($path, $ip, $pass, $tg, $tgToken)
             
@@ -355,8 +351,8 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
                 $script:installProgress.Value = 10
                 New-Item -ItemType Directory -Force -Path $path | Out-Null
                 
-                # Paso 2: Descargar código
-                $script:installStatus.Text = "Descargando código fuente..."
+                # Paso 2: Descargar codigo
+                $script:installStatus.Text = "Descargando codigo fuente..."
                 $script:installProgress.Value = 30
                 if (-not (Test-Path "$path\.git")) {
                     git clone --depth 1 "https://github.com/$using:REPO.git" "$path\temp" 2>$null
@@ -395,10 +391,10 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
                 Pop-Location
                 
                 $script:installProgress.Value = 100
-                $script:installStatus.Text = "¡Instalación completada!"
+                $script:installStatus.Text = "¡Instalacion completada!"
             } catch {
                 $script:installStatus.Text = "Error: $($_.Exception.Message)"
-                Write-LogFile "ERROR en instalación: $($_.Exception.Message)" "ERROR"
+                Write-LogFile "ERROR en instalacion: $($_.Exception.Message)" "ERROR"
             }
         }
         
@@ -432,7 +428,7 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
                 $runspace.Dispose()
                 $btnNext.Text = "Finalizar"
                 $btnNext.Enabled = $true
-                Write-Log "Instalación completada" "success"
+                Write-Log "Instalacion completada" "success"
             }
         })
         $timer.Start()
@@ -449,27 +445,14 @@ Requisitos mínimos: Windows 10/11, 4GB RAM, 10GB espacio libre.
         $lbl = New-Object System.Windows.Forms.Label
         $lbl.Location = New-Object System.Drawing.Point(20, 20)
         $lbl.Size = New-Object System.Drawing.Size(600, 40)
-        $lbl.Text = "¡Mini-SWG está instalado y funcionando!"
+        $lbl.Text = "¡Mini-SWG esta instalado y funcionando!"
         $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
         $contentPanel.Controls.Add($lbl)
         
         $info = New-Object System.Windows.Forms.Label
         $info.Location = New-Object System.Drawing.Point(20, 70)
         $info.Size = New-Object System.Drawing.Size(600, 150)
-        $info.Text = @"
-Servicios disponibles:
-• Management UI: http://127.0.0.1:8082
-• Content API:   http://127.0.0.1:8000/health
-• DNS Proxy:     127.0.0.1:5353
-
-Carpeta de instalación: $installPath
-Logs: $installPath\logs\
-
-Próximos pasos:
-1. Configura el DNS de tus dispositivos a tu IP en puerto 5353
-2. Instala la CA raíz en cada dispositivo
-3. Abre http://127.0.0.1:8082 para gestión
-"@
+        $info.Text = "Servicios disponibles:`n• Management UI: http://127.0.0.1:8082`n• Content API:   http://127.0.0.1:8000/health`n• DNS Proxy:     127.0.0.1:5353`n`nCarpeta de instalacion: $installPath`nLogs: $installPath\logs\`n`nProximos pasos:`n1. Configura el DNS de tus dispositivos a tu IP en puerto 5353`n2. Instala la CA raiz en cada dispositivo`n3. Abre http://127.0.0.1:8082 para gestion"
         $contentPanel.Controls.Add($info)
     }
 
@@ -483,7 +466,7 @@ Próximos pasos:
         switch ($currentStep) {
             1 { 
                 if (-not $global:acceptTerms.Checked) {
-                    Write-Log "Debes aceptar los términos" "error"
+                    Write-Log "Debes aceptar los terminos" "error"
                     return
                 }
                 $currentStep = 2
@@ -527,7 +510,7 @@ Próximos pasos:
 
     $btnCancel.Add_Click({
         if ($isInstalling) {
-            $result = [System.Windows.Forms.MessageBox]::Show("¿Cancelar la instalación?", "Confirmar", "YesNo", "Question")
+            $result = [System.Windows.Forms.MessageBox]::Show("¿Cancelar la instalacion?", "Confirmar", "YesNo", "Question")
             if ($result -eq "Yes") { $form.Close() }
         } else {
             $form.Close()
@@ -542,13 +525,12 @@ Próximos pasos:
     [void]$form.ShowDialog()
 
 } catch {
-    Write-LogFile "ERROR CRÍTICO: $($_.Exception.Message)" "ERROR"
+    Write-LogFile "ERROR CRITICO: $($_.Exception.Message)" "ERROR"
     Write-LogFile "StackTrace: $($_.ScriptStackTrace)" "ERROR"
     
-    # Mostrar error al usuario si es posible
     try {
         [System.Windows.Forms.MessageBox]::Show(
-            "Error crítico en el instalador: $($_.Exception.Message)`n`nRevisa el log en: $LOG_FILE",
+            "Error critico en el instalador: $($_.Exception.Message)`n`nRevisa el log en: $LOG_FILE",
             "Mini-SWG Installer - Error",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error
