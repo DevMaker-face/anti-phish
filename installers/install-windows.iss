@@ -37,7 +37,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; Instalador PowerShell GUI
+; Instalador PowerShell simple (recomendado)
+Source: "install-windows-simple.ps1"; DestDir: "{app}"; Flags: ignoreversion
+
+; Instalador PowerShell GUI (avanzado, puede tener problemas en PowerShell 5.1)
 Source: "install-windows-gui.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Script de verificación
@@ -49,7 +52,7 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\install-windows-gui.ps1"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoExit -File ""{app}\install-windows-gui.ps1"""; Description: "Lanzar Mini-SWG Instalador"; Flags: nowait postinstall skipifsilent
+Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoExit -File ""{app}\install-windows-simple.ps1"""; Description: "Lanzar Mini-SWG Instalador (Simple)"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
