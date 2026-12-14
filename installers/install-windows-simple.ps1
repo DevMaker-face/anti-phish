@@ -83,7 +83,10 @@ if ($pythonCmd) {
 # Verificar pip
 if (-not (Get-Command pip -ErrorAction SilentlyContinue)) {
     Write-Warning "pip no encontrado. Intentando instalarlo..."
-    python -m ensurepip --upgrade 2>$null || python -m pip install --upgrade pip 2>$null
+    python -m ensurepip --upgrade 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        python -m pip install --upgrade pip 2>$null
+    }
     if (Get-Command pip -ErrorAction SilentlyContinue) {
         Write-Success "pip instalado"
     } else {
@@ -133,7 +136,10 @@ cd $INSTALL_DIR
 
 if (Test-Path "$INSTALL_DIR\.git") {
     Write-Info "Repositorio ya existe. Actualizando..."
-    git -C "$INSTALL_DIR" pull origin main 2>$null || Write-Warning "No se pudo actualizar el repositorio"
+    git -C "$INSTALL_DIR" pull origin main 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "No se pudo actualizar el repositorio"
+    }
 } else {
     Write-Info "Clonando repositorio..."
     git clone --depth 1 "https://github.com/$REPO.git" "$INSTALL_DIR\temp-repo" 2>$null
