@@ -37,67 +37,56 @@ try {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "Mini-SWG v$VERSION - Instalador"
-$form.Size = New-Object System.Drawing.Size(800, 700)
+$form.Size = New-Object System.Drawing.Size(850, 850)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedSingle"
 $form.MaximizeBox = $false
 
 # Banner
 $banner = New-Object System.Windows.Forms.Label
-$banner.Location = New-Object System.Drawing.Point(20, 20)
-$banner.Size = New-Object System.Drawing.Size(740, 80)
+$banner.Location = New-Object System.Drawing.Point(25, 25)
+$banner.Size = New-Object System.Drawing.Size(780, 90)
 $banner.Text = "Mini-SWG v$VERSION - Secure Web Gateway`nProteccion anti-phishing personal - Zero Cost, Zero Cloud"
-$banner.Font = New-Object System.Drawing.Font("Consolas", 10)
+$banner.Font = New-Object System.Drawing.Font("Consolas", 11)
 $banner.ForeColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
 $form.Controls.Add($banner)
 
 # Paso actual
 $stepLabel = New-Object System.Windows.Forms.Label
-$stepLabel.Location = New-Object System.Drawing.Point(20, 110)
-$stepLabel.Size = New-Object System.Drawing.Size(740, 25)
+$stepLabel.Location = New-Object System.Drawing.Point(25, 125)
+$stepLabel.Size = New-Object System.Drawing.Size(780, 30)
 $stepLabel.Text = "Paso 1 de 7: Bienvenida"
 $stepLabel.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
 $form.Controls.Add($stepLabel)
 
 # Contenido
 $contentPanel = New-Object System.Windows.Forms.Panel
-$contentPanel.Location = New-Object System.Drawing.Point(20, 145)
-$contentPanel.Size = New-Object System.Drawing.Size(740, 380)
+$contentPanel.Location = New-Object System.Drawing.Point(25, 165)
+$contentPanel.Size = New-Object System.Drawing.Size(780, 420)
 $contentPanel.BorderStyle = "FixedSingle"
 $form.Controls.Add($contentPanel)
 
 # Log area
 $logBox = New-Object System.Windows.Forms.RichTextBox
-$logBox.Location = New-Object System.Drawing.Point(20, 535)
-$logBox.Size = New-Object System.Drawing.Size(740, 100)
+$logBox.Location = New-Object System.Drawing.Point(25, 600)
+$logBox.Size = New-Object System.Drawing.Size(780, 110)
 $logBox.ReadOnly = $true
 $logBox.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
 $logBox.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
 $form.Controls.Add($logBox)
 
-function Write-Log {
-    param([string]$Message, [string]$Type = "info")
-    $timestamp = Get-Date -Format "HH:mm:ss"
-    if ($logBox) {
-        $logBox.AppendText("[$timestamp] $Message`n")
-        $logBox.SelectionStart = $logBox.Text.Length
-        $logBox.ScrollToCaret()
-    }
-    Write-LogFile $Message $Type
-}
-
 # Botones inferiores - mas grandes y visibles
 $btnBack = New-Object System.Windows.Forms.Button
-$btnBack.Location = New-Object System.Drawing.Point(520, 645)
-$btnBack.Size = New-Object System.Drawing.Size(120, 40)
+$btnBack.Location = New-Object System.Drawing.Point(550, 725)
+$btnBack.Size = New-Object System.Drawing.Size(130, 45)
 $btnBack.Text = "< Atras"
 $btnBack.Enabled = $false
 $btnBack.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 $form.Controls.Add($btnBack)
 
 $btnNext = New-Object System.Windows.Forms.Button
-$btnNext.Location = New-Object System.Drawing.Point(655, 645)
-$btnNext.Size = New-Object System.Drawing.Size(125, 40)
+$btnNext.Location = New-Object System.Drawing.Point(690, 725)
+$btnNext.Size = New-Object System.Drawing.Size(135, 45)
 $btnNext.Text = "Siguiente >"
 $btnNext.Enabled = $false
 $btnNext.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
@@ -106,8 +95,8 @@ $btnNext.ForeColor = [System.Drawing.Color]::White
 $form.Controls.Add($btnNext)
 
 $btnCancel = New-Object System.Windows.Forms.Button
-$btnCancel.Location = New-Object System.Drawing.Point(20, 645)
-$btnCancel.Size = New-Object System.Drawing.Size(120, 40)
+$btnCancel.Location = New-Object System.Drawing.Point(25, 725)
+$btnCancel.Size = New-Object System.Drawing.Size(130, 45)
 $btnCancel.Text = "Cancelar"
 $btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 $form.Controls.Add($btnCancel)
