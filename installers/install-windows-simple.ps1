@@ -11,6 +11,10 @@ $REPO = "DevMaker-face/anti-phish"
 $INSTALL_DIR = "$env:USERPROFILE\mini-swg"
 $LOG_FILE = "$env:TEMP\mini-swg-installer.log"
 
+# =============================================================================
+# FUNCIONES
+# =============================================================================
+
 function Write-Log {
     param([string]$Message, [string]$Level = "INFO")
     $timestamp = Get-Date -Format "HH:mm:ss"
@@ -149,7 +153,10 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
     Write-Success "Redis encontrado"
 } else {
     Write-Info "Instalando Redis..."
-    Install-Package "Microsoft.Redis" 2>$null || Install-Package "Redis.Redis" 2>$null || true
+    Install-Package "Microsoft.Redis" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Install-Package "Redis.Redis" 2>$null
+    }
     if (-not (Get-Command redis-server -ErrorAction SilentlyContinue)) {
         Write-Warning "Redis no se pudo instalar automáticamente. El sistema usará caché en memoria."
     }
@@ -182,7 +189,10 @@ cd $INSTALL_DIR
 
 if (Test-Path "$INSTALL_DIR\.git") {
     Write-Info "Repositorio ya existe. Actualizando..."
-    git -C "$INSTALL_DIR" pull origin main 2>$null || Write-Warning "No se pudo actualizar el repositorio"
+    git -C "$INSTALL_DIR" pull origin main 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "No se pudo actualizar el repositorio"
+    }
 } else {
     Write-Info "Clonando repositorio..."
     git clone --depth 1 "https://github.com/$REPO.git" "$INSTALL_DIR\temp-repo" 2>$null
@@ -286,8 +296,7 @@ if (-not (Test-Path $caCert)) {
         if (Test-Path $caCert) {
             openssl pkcs12 -export -in $caCert -inkey $caKey `
                 -out "$caDir\mitmproxy-ca.p12" `
-                -passout pass: -name "Mini-SWG Root CA" 2>$null || true
-            Write-Success "CA raíz generada con OpenSSL: $caCert"
+                -passout pass: -name "Mini-SWG Root CA" 2>$null
         }
     }
     
@@ -309,6 +318,8 @@ if (-not (Test-Path $caCert)) {
         } catch {
             Write-Warning "Error generando CA: $($_.Exception.Message)"
         }
+    } else {
+        Write-Success "CA raíz generada con OpenSSL: $caCert"
     }
 } else {
     Write-Success "CA raíz ya existe: $caCert"
@@ -364,7 +375,10 @@ if (Get-Command go -ErrorAction SilentlyContinue) {
     if (Test-Path "$dnsProj\go.mod") {
         Write-Info "Compilando local-dns-proxy..."
         Push-Location $dnsProj
-        go mod download 2>$null || true
+        go mod download 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "go mod download falló para local-dns-proxy"
+        }
         try { go build -o "$binDir\antiphish-dns.exe" ./cmd/ 2>$null } catch {}
         Pop-Location
     }
@@ -373,7 +387,10 @@ if (Get-Command go -ErrorAction SilentlyContinue) {
     if (Test-Path "$syncProj\go.mod") {
         Write-Info "Compilando threat-sync..."
         Push-Location $syncProj
-        go mod download 2>$null || true
+        go mod download 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "go mod download falló para threat-sync"
+        }
         try { go build -o "$binDir\threat-sync.exe" ./ 2>$null } catch {}
         Pop-Location
     }
@@ -435,7 +452,7 @@ if (Test-Path $mgmtUi) {
 if (Get-Command redis-server -ErrorAction SilentlyContinue) {
     if (-not (redis-cli ping 2>$null)) {
         Write-Info "Iniciando Redis..."
-        redis-server --daemonize yes --save "" --appendonly no 2>$null || true
+        redis-server --daemonize yes --save "" --appendonly no 2>$null
     }
 }
 
