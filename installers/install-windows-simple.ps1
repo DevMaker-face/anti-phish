@@ -45,11 +45,13 @@ function Install-Package {
 
 function Resolve-Python {
     # Find real Python, skip WindowsApps stub
-    $candidates = @(
-        Get-Command python -ErrorAction SilentlyContinue,
-        Get-Command python3 -ErrorAction SilentlyContinue,
-        Get-Command py -ErrorAction SilentlyContinue
-    ) | Where-Object { $_ -and $_.Source -notlike "*WindowsApps*" -and $_.Source -notlike "*Microsoft.WindowsStore*" }
+    $candidates = @()
+    foreach ($cmd in @("python", "python3", "py")) {
+        $c = Get-Command $cmd -ErrorAction SilentlyContinue
+        if ($c -and $c.Source -notlike "*WindowsApps*" -and $c.Source -notlike "*Microsoft.WindowsStore*") {
+            $candidates += $c
+        }
+    }
     
     if ($candidates.Count -gt 0) { return $candidates[0] }
     
