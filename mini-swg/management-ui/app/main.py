@@ -109,15 +109,7 @@ class DashboardStats(BaseModel):
     services_total: int = 0
 
 # Settings models
-class APIKeys(BaseModel):
-    virustotal: Optional[str] = None
-    abuseipdb: Optional[str] = None
-    alienvault: Optional[str] = None
-    greynoise: Optional[str] = None
-    ibm_xforce: Optional[str] = None
-    urlhaus: Optional[str] = None
-    phishtank: Optional[str] = None
-    openphish: Optional[str] = None
+
 
 class DNSConfig(BaseModel):
     enabled: bool = True
@@ -133,7 +125,6 @@ class TLSConfig(BaseModel):
     pinning_exceptions: List[str] = []
 
 class Settings(BaseModel):
-    api_keys: APIKeys = APIKeys()
     dns: DNSConfig = DNSConfig()
     tls: TLSConfig = TLSConfig()
     notifications: Dict[str, Any] = {}
@@ -341,21 +332,12 @@ async def get_config():
 
 @app.get("/api/settings", response_model=Settings)
 async def get_settings():
-    """Get current settings (API keys masked)"""
-    settings = _load_settings()
-    # Mask API keys for display
-    masked = settings.model_copy(deep=True)
-    for field in masked.api_keys.model_fields:
-        val = getattr(masked.api_keys, field)
-        if val and len(val) > 8:
-            setattr(masked.api_keys, field, val[:4] + "*" * (len(val) - 8) + val[-4:])
-        elif val:
-            setattr(masked.api_keys, field, "***")
-    return masked
+    """Get current settings"""
+    return _load_settings()
 
 @app.post("/api/settings")
 async def save_settings(settings: Settings):
-    """Save settings (API keys, DNS, TLS config)"""
+    """Save settings (DNS, TLS, Notifications config)"""
     _save_settings(settings)
     # Apply DNS config changes if needed
     _apply_dns_config(settings.dns)
@@ -486,6 +468,7 @@ def _apply_tls_config(tls: TLSConfig):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8082)
+
 
 
 

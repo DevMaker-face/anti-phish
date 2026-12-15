@@ -186,36 +186,15 @@
           </div>
           
           <div class="tabs" style="margin-bottom: 20px;">
-            <button class="tab-btn active" data-tab="api-keys"><i class="fas fa-key"></i> API Keys</button>
-            <button class="tab-btn" data-tab="dns"><i class="fas fa-network-wired"></i> DNS Proxy</button>
+            <button class="tab-btn active" data-tab="dns"><i class="fas fa-network-wired"></i> DNS Proxy</button>
             <button class="tab-btn" data-tab="tls"><i class="fas fa-lock"></i> TLS/mitmproxy</button>
             <button class="tab-btn" data-tab="notifications"><i class="fas fa-bell"></i> Notificaciones</button>
           </div>
           
-          <!-- API Keys Tab -->
-          <div id="tab-api-keys" class="tab-content active">
-            <div class="card">
-              <div class="card-header"><h3>API Keys para Threat Intelligence</h3></div>
-              <div class="card-body" style="padding: 20px;">
-                <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 14px;">Estas claves habilitan fuentes adicionales de threat intelligence. Funcionan sin ellas pero con cobertura reducida.</p>
-                <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px;">
-                  <div class="form-group"><label>VirusTotal</label><input type="password" id="api-virustotal" placeholder="Ingresa tu API key" /><small>https://www.virustotal.com/gui/my-apikey</small></div>
-                  <div class="form-group"><label>AbuseIPDB</label><input type="password" id="api-abuseipdb" placeholder="Ingresa tu API key" /><small>https://www.abuseipdb.com/api.html</small></div>
-                  <div class="form-group"><label>AlienVault OTX</label><input type="password" id="api-alienvault" placeholder="Ingresa tu API key" /><small>https://otx.alienvault.com/api</small></div>
-                  <div class="form-group"><label>GreyNoise</label><input type="password" id="api-greynoise" placeholder="Ingresa tu API key" /><small>https://viz.greynoise.io/account</small></div>
-                  <div class="form-group"><label>IBM X-Force</label><input type="password" id="api-ibm-xforce" placeholder="Ingresa tu API key" /><small>https://api.xforce.ibmcloud.com/</small></div>
-                  <div class="form-group"><label>URLhaus</label><input type="password" id="api-urlhaus" placeholder="Ingresa tu API key (opcional)" /><small>https://urlhaus.abuse.ch/api/</small></div>
-                  <div class="form-group"><label>PhishTank</label><input type="password" id="api-phishtank" placeholder="Ingresa tu API key (opcional)" /><small>https://www.phishtank.com/developer_info.php</small></div>
-                  <div class="form-group"><label>OpenPhish</label><input type="password" id="api-openphish" placeholder="Ingresa tu API key (opcional)" /><small>https://openphish.com/</small></div>
-                </div>
-                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-api-keys"><i class="fas fa-save"></i> Guardar API Keys</button></div>
-                <div id="api-keys-status" style="margin-top: 10px; font-size: 13px;"></div>
-              </div>
-            </div>
-          </div>
+
           
           <!-- DNS Config Tab -->
-          <div id="tab-dns" class="tab-content hidden">
+          <div id="tab-dns" class="tab-content active">
             <div class="card">
               <div class="card-header"><h3>Configuración DNS Proxy</h3></div>
               <div class="card-body" style="padding: 20px;">
@@ -324,36 +303,15 @@ oauth2.googleapis.com
           </div>
           
           <div class="tabs" style="margin-bottom: 20px;">
-            <button class="tab-btn active" data-tab="api-keys"><i class="fas fa-key"></i> API Keys</button>
-            <button class="tab-btn" data-tab="dns"><i class="fas fa-network-wired"></i> DNS Proxy</button>
+            <button class="tab-btn active" data-tab="dns"><i class="fas fa-network-wired"></i> DNS Proxy</button>
             <button class="tab-btn" data-tab="tls"><i class="fas fa-lock"></i> TLS/mitmproxy</button>
             <button class="tab-btn" data-tab="notifications"><i class="fas fa-bell"></i> Notificaciones</button>
           </div>
           
-          <!-- API Keys Tab -->
-          <div id="tab-api-keys" class="tab-content active">
-            <div class="card">
-              <div class="card-header"><h3>API Keys para Threat Intelligence</h3></div>
-              <div class="card-body" style="padding: 20px;">
-                <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 14px;">Estas claves habilitan fuentes adicionales de threat intelligence. Funcionan sin ellas pero con cobertura reducida.</p>
-                <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px;">
-                  <div class="form-group"><label>VirusTotal</label><input type="password" id="api-virustotal" placeholder="Ingresa tu API key" /><small>https://www.virustotal.com/gui/my-apikey</small></div>
-                  <div class="form-group"><label>AbuseIPDB</label><input type="password" id="api-abuseipdb" placeholder="Ingresa tu API key" /><small>https://www.abuseipdb.com/api.html</small></div>
-                  <div class="form-group"><label>AlienVault OTX</label><input type="password" id="api-alienvault" placeholder="Ingresa tu API key" /><small>https://otx.alienvault.com/api</small></div>
-                  <div class="form-group"><label>GreyNoise</label><input type="password" id="api-greynoise" placeholder="Ingresa tu API key" /><small>https://viz.greynoise.io/account</small></div>
-                  <div class="form-group"><label>IBM X-Force</label><input type="password" id="api-ibm-xforce" placeholder="Ingresa tu API key" /><small>https://api.xforce.ibmcloud.com/</small></div>
-                  <div class="form-group"><label>URLhaus</label><input type="password" id="api-urlhaus" placeholder="Ingresa tu API key (opcional)" /><small>https://urlhaus.abuse.ch/api/</small></div>
-                  <div class="form-group"><label>PhishTank</label><input type="password" id="api-phishtank" placeholder="Ingresa tu API key (opcional)" /><small>https://www.phishtank.com/developer_info.php</small></div>
-                  <div class="form-group"><label>OpenPhish</label><input type="password" id="api-openphish" placeholder="Ingresa tu API key (opcional)" /><small>https://openphish.com/</small></div>
-                </div>
-                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-api-keys"><i class="fas fa-save"></i> Guardar API Keys</button></div>
-                <div id="api-keys-status" style="margin-top: 10px; font-size: 13px;"></div>
-              </div>
-            </div>
-          </div>
+
           
           <!-- DNS Config Tab -->
-          <div id="tab-dns" class="tab-content hidden">
+          <div id="tab-dns" class="tab-content active">
             <div class="card">
               <div class="card-header"><h3>Configuración DNS Proxy</h3></div>
               <div class="card-body" style="padding: 20px;">
@@ -426,5 +384,6 @@ oauth2.googleapis.com
   <script src="/static/js/app.js?v=4"></script>
 </body>
 </html>
+
 
 

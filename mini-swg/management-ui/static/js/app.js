@@ -494,6 +494,167 @@ function showToast(title, message, type = 'info') {
 }
 
 // Add slide animations
+
+
+// =============================================================================
+// SETTINGS / CONFIG PAGE
+// =============================================================================
+
+let currentSettings = null;
+
+async function loadSettings() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings`);
+    if (!res.ok) throw new Error('Failed to load settings');
+    currentSettings = await res.json();
+    populateSettingsForm(currentSettings);
+    initTabSwitching();
+  } catch (e) {
+    console.error('Error loading settings:', e);
+    showStatus("dns-status", "Error cargando configuración: " + e.message, "error");
+  }
+}
+
+function populateSettingsForm(settings) {
+  // DNS Config
+  if (settings.dns) {
+    const dnsEnabled = document.getElementById("dns-enabled");
+    if (dnsEnabled) dnsEnabled.checked = settings.dns.enabled !== false;
+    
+    const dnsPort = document.getElementById("dns-port");
+    if (dnsPort && settings.dns.listen_port) dnsPort.value = settings.dns.listen_port;
+    
+    const dnsUpstream = document.getElementById("dns-upstream");
+    if (dnsUpstream && settings.dns.upstream_dns) dnsUpstream.value = settings.dns.upstream_dns.join("\n");
+    
+    const dnsThreshold = document.getElementById("dns-block-threshold");
+    if (dnsThreshold && settings.dns.block_threshold) dnsThreshold.value = settings.dns.block_threshold;
+    
+    const dnsWhitelist = document.getElementById("dns-whitelist");
+    if (dnsWhitelist && settings.dns.whitelist) dnsWhitelist.value = settings.dns.whitelist.join("\n");
+  }
+  
+  // TLS Config
+  if (settings.tls) {
+    const tlsEnabled = document.getElementById("tls-enabled");
+    if (tlsEnabled) tlsEnabled.checked = settings.tls.enabled === true;
+    
+    const tlsPort = document.getElementById("tls-port");
+    if (tlsPort && settings.tls.listen_port) tlsPort.value = settings.tls.listen_port;
+    
+    const tlsPinning = document.getElementById("tls-pinning");
+    if (tlsPinning && settings.tls.pinning_exceptions) tlsPinning.value = settings.tls.pinning_exceptions.join("\n");
+  }
+  
+  // Notifications
+  if (settings.notifications) {
+    const notify = settings.notifications;
+    const tgToken = document.getElementById("notify-telegram-token");
+    if (tgToken && notify.telegram_token) tgToken.value = notify.telegram_token;
+    
+    const tgChat = document.getElementById("notify-telegram-chat");
+    if (tgChat && notify.telegram_chat_id) tgChat.value = notify.telegram_chat_id;
+    
+    const email = document.getElementById("notify-email-smtp");
+    if (email && notify.email_smtp) email.value = notify.email_smtp;
+    
+    const webhook = document.getElementById("notify-webhook");
+    if (webhook && notify.webhook_url) webhook.value = notify.webhook_url;
+  }
+}
+
+function initTabSwitching() {
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.tab;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".tab-content").forEach(c => c.classList.add("hidden"));
+      const target = document.getElementById("tab-" + tab);
+      if (target) target.classList.remove("hidden");
+    });
+  });
+  
+  // Ensure DNS tab is active by default
+  const dnsTab = document.getElementById("tab-dns");
+  if (dnsTab) {
+    document.querySelectorAll(".tab-content").forEach(c => c.classList.add("hidden"));
+    dnsTab.classList.remove("hidden");
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    const dnsBtn = document.querySelector(".tab-btn[data-tab="dns"]");
+    if (dnsBtn) dnsBtn.classList.add("active");
+  }
+  
+  // Save handlers
+  const saveDns = document.getElementById("btn-save-dns");
+  if (saveDns) saveDns.addEventListener("click", () => saveSettings("dns"));
+  
+  const saveTls = document.getElementById("btn-save-tls");
+  if (saveTls) saveTls.addEventListener("click", () => saveSettings("tls"));
+  
+  const saveNotify = document.getElementById("btn-save-notify");
+  if (saveNotify) saveNotify.addEventListener("click", () => saveSettings("notifications"));
+}
+
+async function saveSettings(section) {
+  if (!currentSettings) return;
+  
+  const statusId = section + "-status";
+  showStatus(statusId, "Guardando...", "info");
+  
+  try {
+    if (section === "dns") {
+      currentSettings.dns.enabled = document.getElementById("dns-enabled").checked;
+      currentSettings.dns.listen_port = parseInt(document.getElementById("dns-port").value) || 5353;
+      currentSettings.dns.upstream_dns = document.getElementById("dns-upstream").value.split("\n").map(s => s.trim()).filter(s => s);
+      currentSettings.dns.block_threshold = parseInt(document.getElementById("dns-block-threshold").value) || 70;
+      currentSettings.dns.whitelist = document.getElementById("dns-whitelist").value.split("\n").map(s => s.trim()).filter(s => s);
+    } else if (section === "tls") {
+      currentSettings.tls.enabled = document.getElementById("tls-enabled").checked;
+      currentSettings.tls.listen_port = parseInt(document.getElementById("tls-port").value) || 8080;
+      currentSettings.tls.pinning_exceptions = document.getElementById("tls-pinning").value.split("\n").map(s => s.trim()).filter(s => s);
+    } else if (section === "notifications") {
+      currentSettings.notifications = currentSettings.notifications || {};
+      currentSettings.notifications.telegram_token = document.getElementById("notify-telegram-token").value;
+      currentSettings.notifications.telegram_chat_id = document.getElementById("notify-telegram-chat").value;
+      currentSettings.notifications.email_smtp = document.getElementById("notify-email-smtp").value;
+      currentSettings.notifications.webhook_url = document.getElementById("notify-webhook").value;
+    }
+    
+    const res = await fetch(`${API_BASE}/api/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(currentSettings)
+    });
+    
+    const data = await res.json();
+    if (data.ok) {
+      showStatus(section + "-status", "Configuración guardada correctamente", "success");
+      loadSettings();
+    } else {
+      showStatus(section + "-status", "Error: " + (data.detail || "Error desconocido"), "error");
+    }
+  } catch (e) {
+    showStatus(section + "-status", "Error: " + e.message, "error");
+  }
+}
+
+function showStatus(elementId, message, type) {
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  el.textContent = message;
+  el.style.color = type === "success" ? "var(--success)" : type === "error" ? "var(--danger)" : "var(--primary)";
+}
+
+// Load settings when config page is shown
+const originalSwitchPage = window.switchPage;
+window.switchPage = function(page) {
+  originalSwitchPage(page);
+  if (page === "config") {
+    loadSettings();
+  }
+};
+
 const style = document.createElement('style');
 style.textContent = `
   @keyframes slideIn {
