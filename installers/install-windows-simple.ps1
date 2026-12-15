@@ -606,36 +606,14 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
 }
 
 # DNS Proxy / Threat Sync / mitmproxy
-$dnsBin = "$INSTALL_DIRinntiphish-dns.exe"
+$dnsBin = "$INSTALL_DIR\bin\antiphish-dns.exe"
 if (Test-Path $dnsBin) {
-    # Install DNS Proxy as Windows Service (runs as SYSTEM, can bind to port 5353)
-    $svcName = "MiniSWG-DNS"
-    if (-not (Get-Service $svcName -ErrorAction SilentlyContinue)) {
-        Write-Info "Instalando DNS Proxy como servicio Windows..."
-        try {
-            $binPath = '"' + $dnsBin + '"'
-            sc.exe create $svcName binPath= $binPath start= auto obj= "NT AUTHORITY\SYSTEM" displayName= "Mini-SWG DNS Proxy"
-            Write-Success "Servicio $svcName creado"
-        } catch { Write-Warning "No se pudo crear servicio: $($_.Exception.Message)" }
-    }
-    # Start service
-    Write-Info "Iniciando DNS Proxy (puerto 5353) como servicio..."
-    try {
-        sc.exe start $svcName 2>$null
-        Start-Sleep -Seconds 2
-        if ((Get-Service $svcName -ErrorAction SilentlyContinue).Status -eq "Running") {
-            Write-Success "DNS Proxy servicio iniciado en puerto 5353"
-        } else {
-            Write-Warning "Servicio no se inició, intentando modo consola..."
-            Start-Process -FilePath $dnsBin -WorkingDirectory "$INSTALL_DIR\local-dns-proxy" -RedirectStandardOutput "$INSTALL_DIR\logs\dns-proxy.out.log" -RedirectStandardError "$INSTALL_DIR\logs\dns-proxy.err.log" -WindowStyle Hidden | Out-Null
-            Write-Success "DNS Proxy iniciado (modo consola)"
-        }
+    # Port 5353 reserved in PASO 1 for non-admin binding
+    Write-Info "Iniciando DNS Proxy (puerto 5353)..."
+    try { 
+        Start-Process -FilePath $dnsBin -WorkingDirectory "$INSTALL_DIR\local-dns-proxy" -RedirectStandardOutput "$INSTALL_DIR\logs\dns-proxy.out.log" -RedirectStandardError "$INSTALL_DIR\logs\dns-proxy.err.log" -WindowStyle Hidden | Out-Null
+        Write-Success "DNS Proxy iniciado"
     } catch { Write-Warning "No se pudo iniciar DNS Proxy: $($_.Exception.Message)" }
-}
-$syncBin = "$INSTALL_DIR\bin\threat-sync.exe"
-if (Test-Path $syncBin) {
-    Write-Info "Iniciando Threat Sync..."
-    try { Start-Process -FilePath $syncBin -WorkingDirectory "$INSTALL_DIR\mini-swg\threat-sync" -RedirectStandardOutput "$INSTALL_DIR\logs\threat-sync.out.log" -RedirectStandardError "$INSTALL_DIR\logs\threat-sync.err.log" -WindowStyle Hidden | Out-Null; Write-Success "Threat Sync iniciado" } catch { Write-Warning "No se pudo iniciar Threat Sync: $($_.Exception.Message)" }
 }
 
 # mitmproxy (TLS inspection) - only start if package is installed
