@@ -191,6 +191,69 @@ if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
 if (Get-Command go -ErrorAction SilentlyContinue) { Write-Success "Go detectado: $(go version)" }
 else { Write-Warning "Go no se detectó en esta sesión. Se omitirán componentes Go (reinicia PowerShell para compilarlos)." }
 
+
+
+# ---- Visual C++ Build Tools (needed for mitmproxy, cryptography, etc. on ARM64) ----
+function Install-VisualCppBuildTools {
+    Write-Info "Verificando Visual C++ Build Tools..."
+    
+    # Check if link.exe already available (VC++ tools installed)
+    $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vcInstalled = $false
+    if (Test-Path $vsWhere) {
+        $vcPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools -property installationPath 2>$null
+        if ($vcPath) {
+            $linkExe = Get-ChildItem -Path "$vcPath\VC\Tools\MSVC" -Filter link.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($linkExe) {
+                Write-Success "Visual C++ Build Tools ya instalado: $($linkExe.FullName)"
+                $vcInstalled = $true
+            }
+        }
+    }
+    
+    if ($vcInstalled) { return $true }
+    
+    Write-Info "Instalando Visual C++ Build Tools (puede tardar 5-15 min, ~1-2 GB descarga)..."
+    
+    # Try winget first (native, preferred)
+    $wingetOk = $false
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        $override = "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+        if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") {
+            $override += " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+        }
+        Write-Info "Ejecutando: winget install Microsoft.VisualStudio.2022.BuildTools ..."
+        $result = winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override $override --accept-source-agreements --accept-package-agreements 2>&1
+        if ($LASTEXITCODE -eq 0) { $wingetOk = $true }
+    }
+    
+    if ($wingetOk) { 
+        Write-Success "Visual C++ Build Tools instalado via winget"
+        return $true 
+    }
+    
+    # Fallback: Chocolatey
+    if (Get-Command choco -ErrorAction SilentlyContinue) {
+        Write-Warning "winget falló, intentando Chocolatey..."
+        $params = "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+        if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") {
+            $params += " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+        }
+        choco install visualstudio2022buildtools --package-parameters "$params" -y
+        if ($LASTEXITCODE -eq 0) {
+            Write-Success "Visual C++ Build Tools instalado via Chocolatey"
+            return $true
+        }
+    }
+    
+    Write-Warning "No se pudo instalar Visual C++ Build Tools automáticamente."
+    Write-Warning "Para mitmproxy/cryptography en ARM64, instale manualmente: https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022"
+    return $false
+}
+
+# Install Visual C++ Build Tools (non-blocking - continues even if fails)
+Install-VisualCppBuildTools
+
 if (-not (Get-Command redis-server -ErrorAction SilentlyContinue)) {
     Write-Info "Instalando Redis (opcional)..."
     Install-Package "Redis.Redis" 2>$null
