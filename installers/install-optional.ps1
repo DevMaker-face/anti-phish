@@ -35,8 +35,7 @@ function Download-And-Extract($url, $name){
   } elseif($file -match '\.(tar\.gz|tgz)$'){
     tar -xzf $file -C $tmp
   } else {
-    # single binary
-    Copy-Item $file (Join-Path $tmp ([IO.Path]::GetFileName($file))) -Force
+    # single binary - already downloaded to $file
   }
   return $tmp
 }
