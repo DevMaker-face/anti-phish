@@ -254,6 +254,23 @@ function Install-VisualCppBuildTools {
 # Install Visual C++ Build Tools (non-blocking - continues even if fails)
 Install-VisualCppBuildTools
 
+# Reserve UDP port 5353 for DNS proxy (allows non-admin binding)
+function Reserve-DnsPort {
+    Write-Info "Reservando puerto 5353 para DNS proxy..."
+    try {
+        # Reserve the UDP port range so non-admin processes can bind to it
+        netsh int ipv4 add excludedportrange protocol=udp startport=5353 numberofports=1 store=persistent 2>$null
+        Write-Success "Puerto 5353 reservado para DNS proxy"
+        return $true
+    } catch {
+        Write-Warning "No se pudo reservar puerto 5353: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+# Reserve DNS port during installation (runs as admin)
+Reserve-DnsPort
+
 if (-not (Get-Command redis-server -ErrorAction SilentlyContinue)) {
     Write-Info "Instalando Redis (opcional)..."
     Install-Package "Redis.Redis" 2>$null
@@ -589,10 +606,31 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
 }
 
 # DNS Proxy / Threat Sync / mitmproxy
-$dnsBin = "$INSTALL_DIR\bin\antiphish-dns.exe"
+$dnsBin = "$INSTALL_DIRinntiphish-dns.exe"
 if (Test-Path $dnsBin) {
-    Write-Info "Iniciando DNS Proxy (puerto 5353)..."
-    try { Start-Process -FilePath $dnsBin -WorkingDirectory "$INSTALL_DIR\local-dns-proxy" -RedirectStandardOutput "$INSTALL_DIR\logs\dns-proxy.out.log" -RedirectStandardError "$INSTALL_DIR\logs\dns-proxy.err.log" -WindowStyle Hidden | Out-Null; Write-Success "DNS Proxy iniciado" } catch { Write-Warning "No se pudo iniciar DNS Proxy: $($_.Exception.Message)" }
+    # Install DNS Proxy as Windows Service (runs as SYSTEM, can bind to port 5353)
+    $svcName = "MiniSWG-DNS"
+    if (-not (Get-Service $svcName -ErrorAction SilentlyContinue)) {
+        Write-Info "Instalando DNS Proxy como servicio Windows..."
+        try {
+            $binPath = '"' + $dnsBin + '"'
+            sc.exe create $svcName binPath= $binPath start= auto obj= "NT AUTHORITY\SYSTEM" displayName= "Mini-SWG DNS Proxy"
+            Write-Success "Servicio $svcName creado"
+        } catch { Write-Warning "No se pudo crear servicio: $($_.Exception.Message)" }
+    }
+    # Start service
+    Write-Info "Iniciando DNS Proxy (puerto 5353) como servicio..."
+    try {
+        sc.exe start $svcName 2>$null
+        Start-Sleep -Seconds 2
+        if ((Get-Service $svcName -ErrorAction SilentlyContinue).Status -eq "Running") {
+            Write-Success "DNS Proxy servicio iniciado en puerto 5353"
+        } else {
+            Write-Warning "Servicio no se inició, intentando modo consola..."
+            Start-Process -FilePath $dnsBin -WorkingDirectory "$INSTALL_DIR\local-dns-proxy" -RedirectStandardOutput "$INSTALL_DIR\logs\dns-proxy.out.log" -RedirectStandardError "$INSTALL_DIR\logs\dns-proxy.err.log" -WindowStyle Hidden | Out-Null
+            Write-Success "DNS Proxy iniciado (modo consola)"
+        }
+    } catch { Write-Warning "No se pudo iniciar DNS Proxy: $($_.Exception.Message)" }
 }
 $syncBin = "$INSTALL_DIR\bin\threat-sync.exe"
 if (Test-Path $syncBin) {
@@ -662,7 +700,6 @@ Write-Host "  4. Edita .env para configurar alertas (Telegram, Email, etc.)" -Fo
 Write-Host ""
 Write-Host "Presiona Enter para salir..." -ForegroundColor Cyan
 Read-Host
-
 
 
 
