@@ -581,7 +581,7 @@ function initTabSwitching() {
     document.querySelectorAll(".tab-content").forEach(c => c.classList.add("hidden"));
     dnsTab.classList.remove("hidden");
     document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    const dnsBtn = document.querySelector(".tab-btn[data-tab="dns"]");
+    const dnsBtn = document.querySelector('.tab-btn[data-tab="dns"]');
     if (dnsBtn) dnsBtn.classList.add("active");
   }
   
