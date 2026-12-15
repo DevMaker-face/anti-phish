@@ -108,6 +108,36 @@ class DashboardStats(BaseModel):
     services_healthy: int = 0
     services_total: int = 0
 
+# Settings models
+class APIKeys(BaseModel):
+    virustotal: Optional[str] = None
+    abuseipdb: Optional[str] = None
+    alienvault: Optional[str] = None
+    greynoise: Optional[str] = None
+    ibm_xforce: Optional[str] = None
+    urlhaus: Optional[str] = None
+    phishtank: Optional[str] = None
+    openphish: Optional[str] = None
+
+class DNSConfig(BaseModel):
+    enabled: bool = True
+    listen_port: int = 5353
+    upstream_dns: List[str] = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+    block_threshold: int = 70
+    whitelist: List[str] = []
+
+class TLSConfig(BaseModel):
+    enabled: bool = False
+    listen_port: int = 8080
+    ca_cert_path: str = ""
+    pinning_exceptions: List[str] = []
+
+class Settings(BaseModel):
+    api_keys: APIKeys = APIKeys()
+    dns: DNSConfig = DNSConfig()
+    tls: TLSConfig = TLSConfig()
+    notifications: Dict[str, Any] = {}
+
 class ThreatEvent(BaseModel):
     timestamp: str
     domain: str
@@ -309,6 +339,30 @@ async def get_config():
         },
     }
 
+@app.get("/api/settings", response_model=Settings)
+async def get_settings():
+    """Get current settings (API keys masked)"""
+    settings = _load_settings()
+    # Mask API keys for display
+    masked = settings.model_copy(deep=True)
+    for field in masked.api_keys.model_fields:
+        val = getattr(masked.api_keys, field)
+        if val and len(val) > 8:
+            setattr(masked.api_keys, field, val[:4] + "*" * (len(val) - 8) + val[-4:])
+        elif val:
+            setattr(masked.api_keys, field, "***")
+    return masked
+
+@app.post("/api/settings")
+async def save_settings(settings: Settings):
+    """Save settings (API keys, DNS, TLS config)"""
+    _save_settings(settings)
+    # Apply DNS config changes if needed
+    _apply_dns_config(settings.dns)
+    # Apply TLS config changes if needed
+    _apply_tls_config(settings.tls)
+    return {"ok": True, "message": "Configuracion guardada. Algunos cambios requieren reinicio de servicios."}
+
 @app.post('/api/optional/install/{component}')
 async def install_optional(component: str):
     """Install an optional component (prometheus/alertmanager/opa) on the local machine."""
@@ -375,6 +429,59 @@ async def dashboard():
         ),
         status_code=404, headers={"Cache-Control": "no-store, max-age=0"},
     )
+
+def _load_settings() -> Settings:
+    """Load settings from JSON file"""
+    import json
+    settings_file = os.path.join(_install_dir(), "settings.json")
+    if os.path.exists(settings_file):
+        try:
+            with open(settings_file, "r") as f:
+                data = json.load(f)
+                return Settings(**data)
+        except Exception:
+            pass
+    return Settings()
+
+def _save_settings(settings: Settings):
+    """Save settings to JSON file"""
+    import json
+    settings_file = os.path.join(_install_dir(), "settings.json")
+    try:
+        with open(settings_file, "w") as f:
+            json.dump(settings.model_dump(), f, indent=2)
+    except Exception as e:
+        print(f"Error saving settings: {e}")
+
+def _apply_dns_config(dns: DNSConfig):
+    """Apply DNS configuration changes"""
+    # Update DNS proxy config.yaml
+    cfg_path = os.path.join(_install_dir(), "local-dns-proxy", "config.yaml")
+    if os.path.exists(cfg_path):
+        import yaml
+        with open(cfg_path, "r") as f:
+            cfg = yaml.safe_load(f) or {}
+        cfg.setdefault("server", {})["listen"] = f"127.0.0.1:{dns.listen_port}"
+        cfg.setdefault("server", {})["upstream"] = dns.upstream_dns
+        cfg.setdefault("reputation", {})["block_threshold"] = dns.block_threshold
+        cfg.setdefault("whitelist", dns.whitelist)
+        with open(cfg_path, "w") as f:
+            yaml.dump(cfg, f)
+        print("DNS config updated")
+
+def _apply_tls_config(tls: TLSConfig):
+    """Apply TLS/mitmproxy configuration changes"""
+    cfg_path = os.path.join(_install_dir(), "mini-swg", "mitmproxy", "config.yaml")
+    if os.path.exists(cfg_path):
+        import yaml
+        with open(cfg_path, "r") as f:
+            cfg = yaml.safe_load(f) or {}
+        if tls.enabled:
+            cfg["listen_port"] = tls.listen_port
+            cfg["pinning_exceptions"] = tls.pinning_exceptions
+            with open(cfg_path, "w") as f:
+                yaml.dump(cfg, f)
+        print("TLS config updated")
 
 if __name__ == "__main__":
     import uvicorn

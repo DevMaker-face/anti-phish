@@ -44,6 +44,27 @@ function Install-Package {
 }
 
 function Resolve-Python {
+    # Find real Python, skip WindowsApps stub
+    $candidates = @(
+        Get-Command python -ErrorAction SilentlyContinue,
+        Get-Command python3 -ErrorAction SilentlyContinue,
+        Get-Command py -ErrorAction SilentlyContinue
+    ) | Where-Object { $_ -and $_.Source -notlike "*WindowsApps*" -and $_.Source -notlike "*Microsoft.WindowsStore*" }
+    
+    if ($candidates.Count -gt 0) { return $candidates[0] }
+    
+    # Fallback: check common install locations
+    $paths = @(
+        "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe",
+        "$env:ProgramFiles\Python3*\python.exe",
+        "C:\Python3*\python.exe"
+    )
+    foreach ($pattern in $paths) {
+        $found = Resolve-Path $pattern -ErrorAction SilentlyContinue | Sort-Object -Descending | Select-Object -First 1
+        if ($found) { return Get-Command $found.Path -ErrorAction SilentlyContinue }
+    }
+    
+    # Last resort: any python command
     $cmd = Get-Command python -ErrorAction SilentlyContinue
     if (-not $cmd) { $cmd = Get-Command python3 -ErrorAction SilentlyContinue }
     if (-not $cmd) { $cmd = Get-Command py -ErrorAction SilentlyContinue }
@@ -208,7 +229,15 @@ if (-not (Test-Path "$localRepoRoot\mini-swg\content-api\app\main.py")) {
 
 if ($localRepoRoot -and ((Resolve-Path $localRepoRoot).Path -ne (Resolve-Path $INSTALL_DIR).Path)) {
     Write-Info "Usando código fuente local desde: $localRepoRoot"
-    foreach ($name in @("mini-swg","local-dns-proxy","installers")) {
+    # Copy mini-swg contents (not the folder itself to avoid nesting)
+    $src = Join-Path $localRepoRoot "mini-swg"
+    $dst = Join-Path $INSTALL_DIR "mini-swg"
+    if (Test-Path $src) {
+        if (-not (Test-Path $dst)) { New-Item -ItemType Directory -Force -Path $dst | Out-Null }
+        Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    # Copy local-dns-proxy and installers normally
+    foreach ($name in @("local-dns-proxy","installers")) {
         $src = Join-Path $localRepoRoot $name
         if (Test-Path $src) {
             $dst = Join-Path $INSTALL_DIR $name
@@ -339,9 +368,13 @@ else {
     }
 }
 
-Write-Info "Instalando mitmproxy (opcional)..."
-& $pythonExe -m pip install --prefer-binary mitmproxy 2>$null
-if ($LASTEXITCODE -eq 0) { Write-Success "mitmproxy instalado" } else { Write-Warning "mitmproxy no se pudo instalar (TLS inspection limitado, pero el sistema funciona)" }
+Write-Info "Instalando mitmproxy..."
+& $pythonExe -m pip install --prefer-binary mitmproxy
+if ($LASTEXITCODE -eq 0) { Write-Success "mitmproxy instalado" } else { 
+    Write-Warning "Reintentando mitmproxy sin cache..."
+    & $pythonExe -m pip install --no-cache-dir --prefer-binary mitmproxy
+    if ($LASTEXITCODE -eq 0) { Write-Success "mitmproxy instalado" } else { Write-Warning "mitmproxy no se pudo instalar (TLS inspection limitado)" }
+}
 
 # PASO 4: Certificados
 Write-Host ""
@@ -371,6 +404,28 @@ if (-not (Test-Path $caCert)) {
     if (-not $generated) { Write-Warning "No se pudo generar CA raíz. HTTPS inspection quedará limitado." }
 } else { Write-Success "CA raíz ya existe: $caCert" }
 
+
+# Ensure mitmproxy config.yaml exists
+$mitmCfg = "$INSTALL_DIR\mini-swg\mitmproxy\config.yaml"
+if (-not (Test-Path $mitmCfg)) {
+    Write-Info "Creando config.yaml para mitmproxy..."
+    @"
+# mitmproxy config for Mini-SWG
+listen_host: "0.0.0.0"
+listen_port: 8080
+mode: "regular"
+ssl_insecure: false
+ca_dir: "./ca"
+ca_cert: "./ca/mitmproxy-ca.pem"
+ca_key: "./ca/mitmproxy-ca-key.pem"
+pinning_exceptions: []
+verbosity: "info"
+web_host: "0.0.0.0"
+web_port: 8081
+"@ | Set-Content -Path $mitmCfg -Encoding UTF8
+    Write-Success "config.yaml creado"
+}
+
 # PASO 5: Configurar .env
 Write-Host ""
 Write-Host "PASO 5/7: Configurando entorno (.env)..." -ForegroundColor Yellow
@@ -393,6 +448,15 @@ if ($content -match '(?m)^MINISWG_HOST_IP=') { $content = [regex]::Replace($cont
 if ($content -match '(?m)^REDIS_MAXMEMORY=') { $content = [regex]::Replace($content,'(?m)^REDIS_MAXMEMORY=.*$',"REDIS_MAXMEMORY=128mb") } else { $content += "`nREDIS_MAXMEMORY=128mb" }
 $content | Set-Content $envFile -Encoding UTF8
 Write-Success ".env configurado (IP: $localIp)"
+
+
+# Also copy DNS proxy config if exists
+$dnsCfgExample = "$INSTALL_DIR\local-dns-proxy\configs\config.yaml"
+$dnsCfgTarget = "$INSTALL_DIR\local-dns-proxy\config.yaml"
+if ((Test-Path $dnsCfgExample) -and (-not (Test-Path $dnsCfgTarget))) {
+    Copy-Item $dnsCfgExample $dnsCfgTarget -Force
+    Write-Success "DNS proxy config.yaml copiado"
+}
 
 # PASO 6: Compilar Go
 Write-Host ""
@@ -459,7 +523,7 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
     }
 }
 
-# DNS Proxy / Threat Sync
+# DNS Proxy / Threat Sync / mitmproxy
 $dnsBin = "$INSTALL_DIR\bin\antiphish-dns.exe"
 if (Test-Path $dnsBin) {
     Write-Info "Iniciando DNS Proxy (puerto 5353)..."
@@ -471,7 +535,37 @@ if (Test-Path $syncBin) {
     try { Start-Process -FilePath $syncBin -WorkingDirectory "$INSTALL_DIR\mini-swg\threat-sync" -RedirectStandardOutput "$INSTALL_DIR\logs\threat-sync.out.log" -RedirectStandardError "$INSTALL_DIR\logs\threat-sync.err.log" -WindowStyle Hidden | Out-Null; Write-Success "Threat Sync iniciado" } catch { Write-Warning "No se pudo iniciar Threat Sync: $($_.Exception.Message)" }
 }
 
-Write-Host ""
+# mitmproxy (TLS inspection) - only start if package is installed
+$mitmDir = "$INSTALL_DIR\mini-swg\mitmproxy"
+$mitmCfg = "$mitmDir\config.yaml"
+$mitmInstalled = $false
+try { & $pythonExe -c "import mitmproxy; print('ok')" 2>$null; $mitmInstalled = $true } catch { }
+if ((Test-Path $mitmCfg) -and (Get-Command $pythonExe -ErrorAction SilentlyContinue) -and $mitmInstalled) {
+    Write-Info "Iniciando mitmproxy (puerto 8080/8081)..."
+    try {
+        Start-Process -FilePath $pythonExe -ArgumentList "-m mitmproxy", "--set", "confdir=$mitmDir" -WorkingDirectory $mitmDir -RedirectStandardOutput "$INSTALL_DIR\logs\mitmproxy.out.log" -RedirectStandardError "$INSTALL_DIR\logs\mitmproxy.err.log" -WindowStyle Hidden | Out-Null
+        Write-Success "mitmproxy iniciado (proxy: 8080, web: 8081)"
+    } catch { Write-Warning "No se pudo iniciar mitmproxy: $($_.Exception.Message)" }
+} else {
+    Write-Warning "mitmproxy no instalado (requiere Visual C++ Build Tools en Windows ARM64). TLS inspection no disponible."
+}
+
+# Configurar DNS del sistema a 127.0.0.1:5353 (proteccion automatica)
+if (Test-Path $dnsBin) {
+    Write-Info "Configurando DNS del sistema a 127.0.0.1:5353..."
+    try {
+        $adapters = Get-NetAdapter | Where-Object { $_.Status -eq "Up" -and $_.InterfaceDescription -notlike "*Virtual*" -and $_.InterfaceDescription -notlike "*Hyper-V*" }
+        foreach ($adapter in $adapters) {
+            try {
+                Set-DnsClientServerAddress -InterfaceIndex $adapter.InterfaceIndex -ServerAddresses 127.0.0.1 -ErrorAction Stop
+                Write-Success "DNS configurado en adaptador: $($adapter.Name) -> 127.0.0.1"
+            } catch {
+                Write-Warning "No se pudo configurar DNS en $($adapter.Name): $($_.Exception.Message)"
+            }
+        }
+    } catch { Write-Warning "Error configurando DNS del sistema: $($_.Exception.Message)" }
+}
+
 Write-Host "================================================================" -ForegroundColor Green
 Write-Host "  Mini-SWG v$VERSION - Instalación Completada" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Green
@@ -503,6 +597,7 @@ Write-Host "  4. Edita .env para configurar alertas (Telegram, Email, etc.)" -Fo
 Write-Host ""
 Write-Host "Presiona Enter para salir..." -ForegroundColor Cyan
 Read-Host
+
 
 
 

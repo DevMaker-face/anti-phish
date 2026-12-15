@@ -494,6 +494,7 @@ func parseJSONItem(item interface{}, feed FeedConfig) *ThreatIndicator {
 	}
 	
 	value := ""
+	indType := "unknown"
 	
 	// Try indicator field
 	if feed.IndicatorField != "" {
@@ -508,6 +509,7 @@ func parseJSONItem(item interface{}, feed FeedConfig) *ThreatIndicator {
 			indType = v
 		}
 	}
+	_ = indType  // suppress unused warning
 	
 	// Auto-detect if not specified
 	if value == "" {

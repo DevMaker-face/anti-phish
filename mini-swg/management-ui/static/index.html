@@ -179,27 +179,109 @@
         </section>
 
         <!-- Config Page -->
-        <section id="page-config" class="page hidden">
+        <section <section id="page-config" class="page hidden">
           <div class="page-header">
-            <h1>ConfiguraciÃ³n</h1>
-            <p class="page-sub">Ajustes del gateway y polÃ­ticas</p>
+            <h1>Configuración</h1>
+            <p class="page-sub">API Keys, DNS Proxy, TLS/mitmproxy, Notificaciones</p>
           </div>
-          <div class="card">
-            <div class="card-body">
-              <h3>Archivos de ConfiguraciÃ³n</h3>
-              <p class="text-muted">Edita estos archivos directamente en el servidor:</p>
-              <ul class="config-list">
-                <li><code>.env</code> - Variables de entorno (alertas, credenciales)</li>
-                <li><code>mitmproxy/config.yaml</code> - ConfiguraciÃ³n TLS proxy</li>
-                <li><code>local-dns-proxy/configs/config.yaml</code> - DNS y heurÃ­sticas</li>
-                <li><code>mini-swg/policies/phishing.rego</code> - PolÃ­ticas OPA</li>
-              </ul>
+          
+          <div class="tabs" style="margin-bottom: 20px;">
+            <button class="tab-btn active" data-tab="api-keys"><i class="fas fa-key"></i> API Keys</button>
+            <button class="tab-btn" data-tab="dns"><i class="fas fa-network-wired"></i> DNS Proxy</button>
+            <button class="tab-btn" data-tab="tls"><i class="fas fa-lock"></i> TLS/mitmproxy</button>
+            <button class="tab-btn" data-tab="notifications"><i class="fas fa-bell"></i> Notificaciones</button>
+          </div>
+          
+          <!-- API Keys Tab -->
+          <div id="tab-api-keys" class="tab-content active">
+            <div class="card">
+              <div class="card-header"><h3>API Keys para Threat Intelligence</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 14px;">Estas claves habilitan fuentes adicionales de threat intelligence. Funcionan sin ellas pero con cobertura reducida.</p>
+                <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px;">
+                  <div class="form-group"><label>VirusTotal</label><input type="password" id="api-virustotal" placeholder="Ingresa tu API key" /><small>https://www.virustotal.com/gui/my-apikey</small></div>
+                  <div class="form-group"><label>AbuseIPDB</label><input type="password" id="api-abuseipdb" placeholder="Ingresa tu API key" /><small>https://www.abuseipdb.com/api.html</small></div>
+                  <div class="form-group"><label>AlienVault OTX</label><input type="password" id="api-alienvault" placeholder="Ingresa tu API key" /><small>https://otx.alienvault.com/api</small></div>
+                  <div class="form-group"><label>GreyNoise</label><input type="password" id="api-greynoise" placeholder="Ingresa tu API key" /><small>https://viz.greynoise.io/account</small></div>
+                  <div class="form-group"><label>IBM X-Force</label><input type="password" id="api-ibm-xforce" placeholder="Ingresa tu API key" /><small>https://api.xforce.ibmcloud.com/</small></div>
+                  <div class="form-group"><label>URLhaus</label><input type="password" id="api-urlhaus" placeholder="Ingresa tu API key (opcional)" /><small>https://urlhaus.abuse.ch/api/</small></div>
+                  <div class="form-group"><label>PhishTank</label><input type="password" id="api-phishtank" placeholder="Ingresa tu API key (opcional)" /><small>https://www.phishtank.com/developer_info.php</small></div>
+                  <div class="form-group"><label>OpenPhish</label><input type="password" id="api-openphish" placeholder="Ingresa tu API key (opcional)" /><small>https://openphish.com/</small></div>
+                </div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-api-keys"><i class="fas fa-save"></i> Guardar API Keys</button></div>
+                <div id="api-keys-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
             </div>
           </div>
-        </section>
-
-        <!-- Alerts Page -->
-        <section id="page-alerts" class="page hidden">
+          
+          <!-- DNS Config Tab -->
+          <div id="tab-dns" class="tab-content hidden">
+            <div class="card">
+              <div class="card-header"><h3>Configuración DNS Proxy</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <div class="form-group"><label class="checkbox-label"><input type="checkbox" id="dns-enabled" checked /> DNS Proxy habilitado</label></div>
+                <div class="form-group"><label>Puerto de escucha</label><input type="number" id="dns-port" value="5353" min="1" max="65535" /></div>
+                <div class="form-group"><label>DNS Upstream (uno por línea)</label><textarea id="dns-upstream" rows="5" style="width: 100%; font-family: monospace; font-size: 13px;">1.1.1.1
+8.8.8.8
+9.9.9.9</textarea></div>
+                <div class="form-group"><label>Umbral de bloqueo (0-100)</label><input type="number" id="dns-block-threshold" value="70" min="0" max="100" /><small>Dominios con reputación >= este valor serán bloqueados</small></div>
+                <div class="form-group"><label>Whitelist (dominios permitidos, uno por línea)</label><textarea id="dns-whitelist" rows="5" style="width: 100%; font-family: monospace; font-size: 13px;">github.com
+gitlab.com
+google.com
+microsoft.com
+apple.com
+cloudflare.com
+localhost</textarea></div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-dns"><i class="fas fa-save"></i> Guardar Config DNS</button></div>
+                <div id="dns-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- TLS/mitmproxy Tab -->
+          <div id="tab-tls" class="tab-content hidden">
+            <div class="card">
+              <div class="card-header"><h3>Inspección TLS (mitmproxy)</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <div class="form-group"><label class="checkbox-label"><input type="checkbox" id="tls-enabled" /> Habilitar inspección TLS</label><small style="color: var(--text-muted); display: block; margin-top: 4px;">Requiere instalar el certificado CA en los dispositivos cliente. Ver pestaña Servicios para instalar mitmproxy.</small></div>
+                <div class="form-group"><label>Puerto proxy</label><input type="number" id="tls-port" value="8080" min="1" max="65535" /></div>
+                <div class="form-group"><label>Excepciones de Certificate Pinning (una por línea)</label><textarea id="tls-pinning" rows="8" style="width: 100%; font-family: monospace; font-size: 13px;">login.microsoftonline.com
+graph.microsoft.com
+accounts.google.com
+oauth2.googleapis.com
+*.apple.com
+*.chase.com
+*.bankofamerica.com
+*.paypal.com
+*.windowsupdate.com
+*.slack.com
+*.discord.com
+*.zoom.us
+*.signal.org
+*.telegram.org
+*.whatsapp.net</textarea><small>Estos dominios NO serán inspeccionados (se pasan a través). Mantén esta lista mínima.</small></div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-tls"><i class="fas fa-save"></i> Guardar Config TLS</button></div>
+                <div id="tls-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Notifications Tab -->
+          <div id="tab-notifications" class="tab-content hidden">
+            <div class="card">
+              <div class="card-header"><h3>Notificaciones y Alertas</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 14px;">Configura cómo recibir alertas de amenazas detectadas.</p>
+                <div class="form-group"><label>Telegram Bot Token</label><input type="password" id="notify-telegram-token" placeholder="Bot token from @BotFather" /></div>
+                <div class="form-group"><label>Telegram Chat ID</label><input type="text" id="notify-telegram-chat" placeholder="User or group chat ID" /></div>
+                <div class="form-group"><label>Email (SMTP)</label><input type="text" id="notify-email-smtp" placeholder="smtp://user:pass@host:587" /></div>
+                <div class="form-group"><label>Webhook URL</label><input type="text" id="notify-webhook" placeholder="https://your-webhook-url" /></div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-notify"><i class="fas fa-save"></i> Guardar Notificaciones</button></div>
+                <div id="notify-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+        </section>id="page-alerts" class="page hidden">
           <div class="page-header">
             <h1>Centro de Alertas</h1>
             <p class="page-sub">Notificaciones y canales de alerta</p>
@@ -233,7 +315,112 @@
           </div>
         </section>
       </div>
-    </main>
+    
+        <!-- Settings/Config Page -->
+        <section id="config" class="page hidden">
+          <div class="header">
+            <h1>Configuración</h1>
+            <p class="sub">API Keys, DNS, TLS/mitmproxy, Notificaciones</p>
+          </div>
+          
+          <div class="tabs" style="margin-bottom: 20px;">
+            <button class="tab-btn active" data-tab="api-keys"><i class="fas fa-key"></i> API Keys</button>
+            <button class="tab-btn" data-tab="dns"><i class="fas fa-network-wired"></i> DNS Proxy</button>
+            <button class="tab-btn" data-tab="tls"><i class="fas fa-lock"></i> TLS/mitmproxy</button>
+            <button class="tab-btn" data-tab="notifications"><i class="fas fa-bell"></i> Notificaciones</button>
+          </div>
+          
+          <!-- API Keys Tab -->
+          <div id="tab-api-keys" class="tab-content active">
+            <div class="card">
+              <div class="card-header"><h3>API Keys para Threat Intelligence</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 14px;">Estas claves habilitan fuentes adicionales de threat intelligence. Funcionan sin ellas pero con cobertura reducida.</p>
+                <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px;">
+                  <div class="form-group"><label>VirusTotal</label><input type="password" id="api-virustotal" placeholder="Ingresa tu API key" /><small>https://www.virustotal.com/gui/my-apikey</small></div>
+                  <div class="form-group"><label>AbuseIPDB</label><input type="password" id="api-abuseipdb" placeholder="Ingresa tu API key" /><small>https://www.abuseipdb.com/api.html</small></div>
+                  <div class="form-group"><label>AlienVault OTX</label><input type="password" id="api-alienvault" placeholder="Ingresa tu API key" /><small>https://otx.alienvault.com/api</small></div>
+                  <div class="form-group"><label>GreyNoise</label><input type="password" id="api-greynoise" placeholder="Ingresa tu API key" /><small>https://viz.greynoise.io/account</small></div>
+                  <div class="form-group"><label>IBM X-Force</label><input type="password" id="api-ibm-xforce" placeholder="Ingresa tu API key" /><small>https://api.xforce.ibmcloud.com/</small></div>
+                  <div class="form-group"><label>URLhaus</label><input type="password" id="api-urlhaus" placeholder="Ingresa tu API key (opcional)" /><small>https://urlhaus.abuse.ch/api/</small></div>
+                  <div class="form-group"><label>PhishTank</label><input type="password" id="api-phishtank" placeholder="Ingresa tu API key (opcional)" /><small>https://www.phishtank.com/developer_info.php</small></div>
+                  <div class="form-group"><label>OpenPhish</label><input type="password" id="api-openphish" placeholder="Ingresa tu API key (opcional)" /><small>https://openphish.com/</small></div>
+                </div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-api-keys"><i class="fas fa-save"></i> Guardar API Keys</button></div>
+                <div id="api-keys-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- DNS Config Tab -->
+          <div id="tab-dns" class="tab-content hidden">
+            <div class="card">
+              <div class="card-header"><h3>Configuración DNS Proxy</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <div class="form-group"><label class="checkbox-label"><input type="checkbox" id="dns-enabled" checked /> DNS Proxy habilitado</label></div>
+                <div class="form-group"><label>Puerto de escucha</label><input type="number" id="dns-port" value="5353" min="1" max="65535" /></div>
+                <div class="form-group"><label>DNS Upstream (uno por línea)</label><textarea id="dns-upstream" rows="5" style="width: 100%; font-family: monospace; font-size: 13px;">1.1.1.1
+8.8.8.8
+9.9.9.9</textarea></div>
+                <div class="form-group"><label>Umbral de bloqueo (0-100)</label><input type="number" id="dns-block-threshold" value="70" min="0" max="100" /><small>Dominios con reputación >= este valor serán bloqueados</small></div>
+                <div class="form-group"><label>Whitelist (dominios permitidos, uno por línea)</label><textarea id="dns-whitelist" rows="5" style="width: 100%; font-family: monospace; font-size: 13px;">github.com
+gitlab.com
+google.com
+microsoft.com
+apple.com
+cloudflare.com
+localhost</textarea></div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-dns"><i class="fas fa-save"></i> Guardar Config DNS</button></div>
+                <div id="dns-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- TLS/mitmproxy Tab -->
+          <div id="tab-tls" class="tab-content hidden">
+            <div class="card">
+              <div class="card-header"><h3>Inspección TLS (mitmproxy)</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <div class="form-group"><label class="checkbox-label"><input type="checkbox" id="tls-enabled" /> Habilitar inspección TLS</label><small style="color: var(--text-muted); display: block; margin-top: 4px;">Requiere instalar el certificado CA en los dispositivos cliente. Ver pestaña Servicios para instalar mitmproxy.</small></div>
+                <div class="form-group"><label>Puerto proxy</label><input type="number" id="tls-port" value="8080" min="1" max="65535" /></div>
+                <div class="form-group"><label>Excepciones de Certificate Pinning (una por línea)</label><textarea id="tls-pinning" rows="8" style="width: 100%; font-family: monospace; font-size: 13px;">login.microsoftonline.com
+graph.microsoft.com
+accounts.google.com
+oauth2.googleapis.com
+*.apple.com
+*.chase.com
+*.bankofamerica.com
+*.paypal.com
+*.windowsupdate.com
+*.slack.com
+*.discord.com
+*.zoom.us
+*.signal.org
+*.telegram.org
+*.whatsapp.net</textarea><small>Estos dominios NO serán inspeccionados (se pasan a través). Mantén esta lista mínima.</small></div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-tls"><i class="fas fa-save"></i> Guardar Config TLS</button></div>
+                <div id="tls-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Notifications Tab -->
+          <div id="tab-notifications" class="tab-content hidden">
+            <div class="card">
+              <div class="card-header"><h3>Notificaciones y Alertas</h3></div>
+              <div class="card-body" style="padding: 20px;">
+                <p style="color: var(--text-muted); margin-bottom: 20px; font-size: 14px;">Configura cómo recibir alertas de amenazas detectadas.</p>
+                <div class="form-group"><label>Telegram Bot Token</label><input type="password" id="notify-telegram-token" placeholder="Bot token from @BotFather" /></div>
+                <div class="form-group"><label>Telegram Chat ID</label><input type="text" id="notify-telegram-chat" placeholder="User or group chat ID" /></div>
+                <div class="form-group"><label>Email (SMTP)</label><input type="text" id="notify-email-smtp" placeholder="smtp://user:pass@host:587" /></div>
+                <div class="form-group"><label>Webhook URL</label><input type="text" id="notify-webhook" placeholder="https://your-webhook-url" /></div>
+                <div style="margin-top: 20px; text-align: right;"><button class="btn btn-primary" id="btn-save-notify"><i class="fas fa-save"></i> Guardar Notificaciones</button></div>
+                <div id="notify-status" style="margin-top: 10px; font-size: 13px;"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+</main>
   </div>
 
   <script src="/static/js/app.js?v=4"></script>

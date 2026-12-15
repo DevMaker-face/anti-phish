@@ -134,7 +134,7 @@ func main() {
 		installFlag   = flag.Bool("install", false, "Install as system service")
 		uninstallFlag = flag.Bool("uninstall", false, "Uninstall system service")
 		statusFlag    = flag.Bool("status", false, "Show service status")
-		testFlag      = flag.Bool("test", false, "Test configuration and exit")
+		_ = flag.Bool("test", false, "Test configuration and exit")
 		runOnce       = flag.Bool("run-once", false, "Run once (for testing)")
 		repTest       = flag.String("rep-test", "", "Test reputation for a domain")
 	)
@@ -718,14 +718,14 @@ func isBlocked(domain string) bool {
 	blocklistMu.RLock()
 	defer blocklistMu.RUnlock()
 	
-	if entry, ok := blocklist[domain]; ok {
+	if _, ok := blocklist[domain]; ok {
 		return true
 	}
 	
 	labels := strings.Split(domain, ".")
 	for i := 1; i < len(labels); i++ {
 		parent := strings.Join(labels[i:], ".")
-		if entry, ok := blocklist[parent]; ok {
+		if _, ok := blocklist[parent]; ok {
 			return true
 		}
 	}
@@ -938,7 +938,7 @@ func configureResolvConf(enable bool) error {
 }
 
 func getCurrentSystemdDNS() []string {
-	out, _ := exec.Command("resolvectl", "status").Output()
+	_, _ = exec.Command("resolvectl", "status").Output()
 	return []string{}
 }
 

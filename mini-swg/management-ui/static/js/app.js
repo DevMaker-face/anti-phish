@@ -57,6 +57,8 @@ function switchPage(page) {
   // Load data based on page
   if (page === 'dashboard') {
     loadDashboardData();
+  } else if (page === 'config') {
+    loadSettings();
   } else if (page === 'threats') {
     loadThreats();
   } else if (page === 'services') {
