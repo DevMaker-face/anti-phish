@@ -290,6 +290,7 @@ func loadConfig(configFile string) {
 	if data == nil {
 		cfg = defaultConfig()
 		saveDefaultConfig()
+		blocklist = make(map[string]BlocklistEntry)
 		return
 	}
 
