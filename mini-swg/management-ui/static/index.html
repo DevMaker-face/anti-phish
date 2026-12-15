@@ -1,10 +1,10 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mini-SWG | Management Console</title>
-  <link rel="stylesheet" href="/static/css/style.css" />
+  <link rel="stylesheet" href="/static/css/style.css?v=4" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
 </head>
 <body>
@@ -26,7 +26,7 @@
           <i class="fas fa-server"></i><span>Servicios</span>
         </a>
         <a href="#" class="nav-item" data-page="config">
-          <i class="fas fa-sliders-h"></i><span>Configuración</span>
+          <i class="fas fa-sliders-h"></i><span>ConfiguraciÃ³n</span>
         </a>
         <a href="#" class="nav-item" data-page="alerts">
           <i class="fas fa-bell"></i><span>Alertas</span>
@@ -135,7 +135,7 @@
             </div>
             <div class="chart-placeholder">
               <i class="fas fa-chart-area"></i>
-              <p>Gráfico de amenazas en tiempo real (requiere Prometheus/Loki)</p>
+              <p>GrÃ¡fico de amenazas en tiempo real (requiere Prometheus/Loki)</p>
             </div>
           </div>
         </section>
@@ -143,7 +143,7 @@
         <!-- Threats Page -->
         <section id="page-threats" class="page hidden">
           <div class="page-header">
-            <h1>Gestión de Amenazas</h1>
+            <h1>GestiÃ³n de Amenazas</h1>
             <p class="page-sub">Dominios bloqueados y eventos de seguridad</p>
           </div>
           <div class="card">
@@ -155,7 +155,7 @@
                     <th>Dominio</th>
                     <th>Tipo</th>
                     <th>Severidad</th>
-                    <th>Acción</th>
+                    <th>AcciÃ³n</th>
                     <th>Origen</th>
                   </tr>
                 </thead>
@@ -181,18 +181,18 @@
         <!-- Config Page -->
         <section id="page-config" class="page hidden">
           <div class="page-header">
-            <h1>Configuración</h1>
-            <p class="page-sub">Ajustes del gateway y políticas</p>
+            <h1>ConfiguraciÃ³n</h1>
+            <p class="page-sub">Ajustes del gateway y polÃ­ticas</p>
           </div>
           <div class="card">
             <div class="card-body">
-              <h3>Archivos de Configuración</h3>
+              <h3>Archivos de ConfiguraciÃ³n</h3>
               <p class="text-muted">Edita estos archivos directamente en el servidor:</p>
               <ul class="config-list">
                 <li><code>.env</code> - Variables de entorno (alertas, credenciales)</li>
-                <li><code>mitmproxy/config.yaml</code> - Configuración TLS proxy</li>
-                <li><code>local-dns-proxy/configs/config.yaml</code> - DNS y heurísticas</li>
-                <li><code>mini-swg/policies/phishing.rego</code> - Políticas OPA</li>
+                <li><code>mitmproxy/config.yaml</code> - ConfiguraciÃ³n TLS proxy</li>
+                <li><code>local-dns-proxy/configs/config.yaml</code> - DNS y heurÃ­sticas</li>
+                <li><code>mini-swg/policies/phishing.rego</code> - PolÃ­ticas OPA</li>
               </ul>
             </div>
           </div>
@@ -236,6 +236,8 @@
     </main>
   </div>
 
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/app.js?v=4"></script>
 </body>
 </html>
+
+

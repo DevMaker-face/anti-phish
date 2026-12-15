@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Mini-SWG Management UI - Frontend Application
  */
 
@@ -132,22 +132,24 @@ function renderStats(stats) {
 function renderServices(services) {
   const tbody = document.getElementById('services-table-body');
   tbody.innerHTML = '';
-  
+
   const portMap = {
     'Content API': '8000',
     'OPA Policy Engine': '8181',
     'Prometheus': '9090',
     'Alertmanager': '9093',
   };
-  
+
   services.forEach(svc => {
     const tr = document.createElement('tr');
-    const badgeClass = `badge-${svc.status}`;
+    const status = svc.status || 'down';
+    const label = status === 'not_installed' ? 'no instalado (opcional)' : status;
+    const badgeClass = 'badge-' + status;
     const port = portMap[svc.name] || '-';
-    
+
     tr.innerHTML = `
       <td>${svc.name}</td>
-      <td><span class="badge badge-${svc.status}">${svc.status}</span></td>
+      <td><span class="badge ${badgeClass}">${label}</span></td>
       <td>${port}</td>
       <td>${svc.response_time_ms ? svc.response_time_ms + 'ms' : '-'}</td>
     `;
@@ -201,9 +203,58 @@ async function loadServices() {
     const res = await fetch(`${API_BASE}/api/services`);
     const services = await res.json();
     renderServicesGrid(services);
+    renderOptionalInstallers(services);
   } catch (e) {
     console.error('Error loading services:', e);
   }
+}
+
+async function installOptional(component) {
+  const btn = document.getElementById('btn-install-' + component);
+  const status = document.getElementById('optional-status');
+  if (btn) { btn.disabled = true; btn.textContent = 'Instalando...'; }
+  if (status) status.textContent = 'Instalando ' + component + '... (puede tardar unos minutos)';
+  try {
+    const res = await fetch(`${API_BASE}/api/optional/install/${component}`, { method: 'POST' });
+    const data = await res.json();
+    if (status) status.textContent = data.ok ? (component + ' instalado. Actualizando estado...') : ('Error instalando ' + component + ': ' + (data.detail || 'ver logs'));
+    await loadServices();
+  } catch (e) {
+    if (status) status.textContent = 'Error: ' + e.message;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Instalar'; }
+  }
+}
+
+function renderOptionalInstallers(services) {
+  let box = document.getElementById('optional-installers');
+  if (!box) {
+    const grid = document.getElementById('services-grid');
+    if (!grid || !grid.parentElement) return;
+    box = document.createElement('div');
+    box.id = 'optional-installers';
+    box.className = 'card';
+    box.style.padding = '16px';
+    box.style.marginBottom = '16px';
+    grid.parentElement.insertBefore(box, grid);
+  }
+  const map = {'OPA Policy Engine':'opa','Prometheus':'prometheus','Alertmanager':'alertmanager'};
+  const missing = services.filter(s => s.status === 'not_installed' && map[s.name]);
+  if (missing.length === 0) {
+    box.innerHTML = '<div style="font-weight:600;margin-bottom:6px;">Componentes opcionales</div><div style="color:var(--text-muted);font-size:13px;">Todos los componentes opcionales disponibles están instalados.</div><div id="optional-status" style="margin-top:8px;font-size:12px;color:var(--text-muted);"></div>';
+    return;
+  }
+  const rows = missing.map(s => {
+    const c = map[s.name];
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-color,#eee);">
+      <div><div style="font-weight:600;">${s.name}</div><div style="font-size:12px;color:var(--text-muted);">Opcional (modo avanzado). Se descarga e inicia localmente.</div></div>
+      <button id="btn-install-${c}" class="btn btn-primary" onclick="installOptional('${c}')">Instalar</button>
+    </div>`;
+  }).join('');
+  box.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">Componentes opcionales</div>
+  <div style="font-size:13px;color:var(--text-muted);margin-bottom:8px;">Puedes instalarlos con 1 clic (sin Docker). Se descargan binarios oficiales y se ejecutan en tu PC.</div>
+  ${rows}
+  <div id="optional-status" style="margin-top:8px;font-size:12px;color:var(--text-muted);"></div>`;
 }
 
 function renderServicesGrid(services) {
@@ -211,14 +262,14 @@ function renderServicesGrid(services) {
   grid.innerHTML = '';
   
   const descriptions = {
-    'Content API': 'Análisis de contenido web y detección de phishing',
-    'OPA Policy Engine': 'Motor de políticas para decisiones de acceso',
-    'Prometheus': 'Recolección y almacenamiento de métricas',
-    'Alertmanager': 'Gestión de alertas y notificaciones',
+    'Content API': 'AnÃ¡lisis de contenido web y detecciÃ³n de phishing',
+    'OPA Policy Engine': 'Motor de polÃ­ticas para decisiones de acceso',
+    'Prometheus': 'RecolecciÃ³n y almacenamiento de mÃ©tricas',
+    'Alertmanager': 'GestiÃ³n de alertas y notificaciones',
     'DNS Proxy': 'Filtrado de DNS y blocklists',
-    'mitmproxy': 'Inspección de tráfico TLS/HTTPS',
+    'mitmproxy': 'InspecciÃ³n de trÃ¡fico TLS/HTTPS',
     'Loki': 'Almacenamiento de logs',
-    'Grafana': 'Dashboards y visualización',
+    'Grafana': 'Dashboards y visualizaciÃ³n',
   };
   
   services.forEach(svc => {
@@ -226,7 +277,9 @@ function renderServicesGrid(services) {
     card.className = 'card';
     card.style.padding = '20px';
     
-    const statusClass = `badge-${svc.status}`;
+    const status = svc.status || 'down';
+    const label = status === 'not_installed' ? 'no instalado (opcional)' : status;
+    const statusClass = 'badge-' + status;
     
     card.innerHTML = `
       <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 12px;">
@@ -234,7 +287,7 @@ function renderServicesGrid(services) {
           <div style="font-weight: 600; font-size: 15px;">${svc.name}</div>
           <div style="font-size: 12px; color: var(--text-muted);">${descriptions[svc.name] || 'Servicio Mini-SWG'}</div>
         </div>
-        <span class="badge ${statusClass}">${svc.status}</span>
+        <span class="badge ${statusClass}">${label}</span>
       </div>
       <div style="margin-top: 16px;">
         <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">URL</div>
@@ -371,7 +424,7 @@ function initAlertTestForm() {
     try {
       // Simulate sending test alert
       await new Promise(r => setTimeout(r, 1000));
-      showToast('Prueba enviada', `Alerta de prueba enviada vía ${channel}`, 'success');
+      showToast('Prueba enviada', `Alerta de prueba enviada vÃ­a ${channel}`, 'success');
     } catch (err) {
       showToast('Error', 'No se pudo enviar la alerta de prueba', 'error');
     } finally {
@@ -451,3 +504,12 @@ style.textContent = `
   }
 `;
 document.head.appendChild(style);
+
+
+
+
+
+
+
+
+

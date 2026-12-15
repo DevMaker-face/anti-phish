@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 Mini-SWG Management UI - Professional Dashboard Backend
 Aggregates data from existing Mini-SWG services (Content API, OPA, Prometheus, etc.)
@@ -6,6 +6,10 @@ Aggregates data from existing Mini-SWG services (Content API, OPA, Prometheus, e
 import asyncio
 import json
 import os
+import sys
+import subprocess
+import platform
+import shutil
 import httpx
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -17,12 +21,12 @@ from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-# Service URLs
-CONTENT_API_URL = os.getenv("CONTENT_API_URL", "http://content-api:8000")
-OPA_URL = os.getenv("OPA_URL", "http://opa:8181")
-PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
-ALERTMANAGER_URL = os.getenv("ALERTMANAGER_URL", "http://alertmanager:9093")
-DNS_PROXY_URL = os.getenv("DNS_PROXY_URL", "http://dns-proxy:8000")
+# Service URLs (defaults work for bare-metal/no-Docker install; Docker overrides via env vars)
+CONTENT_API_URL = os.getenv("CONTENT_API_URL", "http://127.0.0.1:8000")
+OPA_URL = os.getenv("OPA_URL", "http://127.0.0.1:8181")
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://127.0.0.1:9090")
+ALERTMANAGER_URL = os.getenv("ALERTMANAGER_URL", "http://127.0.0.1:9093")
+DNS_PROXY_URL = os.getenv("DNS_PROXY_URL", "http://127.0.0.1:5353")
 
 # HTTP client
 http_client: Optional[httpx.AsyncClient] = None
@@ -74,8 +78,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Serve static files
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# Resolve static directory (works in Docker: /app/static, and bare-metal: <repo>/mini-swg/management-ui/static)
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_STATIC_CANDIDATES = [
+    os.path.join(os.path.dirname(_BASE_DIR), "static"),  # ../static (repo layout)
+    os.path.join(os.getcwd(), "static"),                   # cwd/static
+    os.path.join(_BASE_DIR, "static"),                    # app/static (fallback)
+]
+STATIC_DIR = next((p for p in _STATIC_CANDIDATES if os.path.isdir(p)), _STATIC_CANDIDATES[0])
+if os.path.isdir(STATIC_DIR):
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 # =============================================================================
 # MODELS
@@ -86,6 +98,7 @@ class ServiceStatus(BaseModel):
     status: str  # healthy, degraded, down
     url: str
     response_time_ms: Optional[int] = None
+    optional: bool = False
 
 class DashboardStats(BaseModel):
     total_dns_queries: int = 0
@@ -122,34 +135,61 @@ async def check_service_health(url: str, name: str, timeout: float = 3.0) -> Ser
     except Exception:
         return ServiceStatus(name=name, status="down", url=url)
 
+def _repo_root() -> str:
+    # app/main.py -> app -> management-ui -> mini-swg -> <root>
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+
+def _install_dir() -> str:
+    # default install dir used by installers
+    return os.environ.get('MINISWG_HOME') or os.path.join(os.path.expanduser('~'), 'mini-swg')
+
+def _find_optional_script() -> dict:
+    candidates = []
+    roots = [_install_dir(), _repo_root()]
+    for r in roots:
+        candidates.append(os.path.join(r, 'installers', 'install-optional.ps1'))
+        candidates.append(os.path.join(r, 'installers', 'install-optional.sh'))
+    found = {'ps1': None, 'sh': None}
+    for p in candidates:
+        if os.path.isfile(p) and p.endswith('.ps1') and not found['ps1']:
+            found['ps1'] = p
+        if os.path.isfile(p) and p.endswith('.sh') and not found['sh']:
+            found['sh'] = p
+    return found
+
 # =============================================================================
 # ROUTES - API
 # =============================================================================
 
 @app.get("/api/health")
 async def health():
-    return {"status": "healthy", "service": "management-ui"}
+    return {"status": "healthy", "service": "management-ui", "mode": "bare-metal"}
 
 @app.get("/api/services", response_model=List[ServiceStatus])
 async def get_services():
     """Get status of all Mini-SWG services"""
     services = [
-        ("Content API", CONTENT_API_URL),
-        ("OPA Policy Engine", OPA_URL),
-        ("Prometheus", PROMETHEUS_URL),
-        ("Alertmanager", ALERTMANAGER_URL),
+        ("Content API", CONTENT_API_URL, False),
+        ("OPA Policy Engine", OPA_URL, True),
+        ("Prometheus", PROMETHEUS_URL, True),
+        ("Alertmanager", ALERTMANAGER_URL, True),
     ]
+    checks = await asyncio.gather(*[check_service_health(url, name) for name, url, _ in services])
     results = []
-    for name, url in services:
-        results.append(await check_service_health(url, name))
+    for st, (_, _, optional) in zip(checks, services):
+        st.optional = optional
+        if optional and st.status == "down":
+            st.status = "not_installed"
+        results.append(st)
     return results
 
 @app.get("/api/stats", response_model=DashboardStats)
 async def get_stats():
     """Get dashboard statistics"""
     services = await get_services()
-    healthy = sum(1 for s in services if s.status == "healthy")
-    total = len(services)
+    core = [s for s in services if not s.optional]
+    healthy = sum(1 for s in core if s.status == "healthy")
+    total = len(core)
 
     # Try to get real stats from Content API
     total_queries = 0
@@ -244,11 +284,13 @@ async def analyze_url(url_data: dict):
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-@app.get("/api/config")
+@app.get('/api/config')
 async def get_config():
     """Get current Mini-SWG configuration (sanitized)"""
-    config = {
+    return {
         "version": "1.0.0",
+        "mode": "bare-metal",
+        "optional_install": _find_optional_script(),
         "services": {
             "dns_proxy": "127.0.0.1:5353",
             "content_api": "127.0.0.1:8000",
@@ -266,7 +308,39 @@ async def get_config():
             "alerting": True,
         },
     }
-    return config
+
+@app.post('/api/optional/install/{component}')
+async def install_optional(component: str):
+    """Install an optional component (prometheus/alertmanager/opa) on the local machine."""
+    allowed = {'prometheus', 'alertmanager', 'opa'}
+    if component not in allowed:
+        raise HTTPException(status_code=400, detail='Componente no soportado')
+
+    scripts = _find_optional_script()
+    install_dir = _install_dir()
+    try:
+        if os.name == 'nt':
+            ps1 = scripts.get('ps1')
+            if not ps1:
+                raise HTTPException(status_code=404, detail='No se encontró install-optional.ps1. Ejecuta INSTALL-WINDOWS.bat para actualizar.')
+            cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Component', component, '-InstallDir', install_dir]
+        else:
+            sh = scripts.get('sh')
+            if not sh:
+                raise HTTPException(status_code=404, detail='No se encontró install-optional.sh. Ejecuta INSTALL.sh para actualizar.')
+            cmd = ['bash', sh, component]
+        env = os.environ.copy()
+        env['MINISWG_HOME'] = install_dir
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=install_dir, env=env)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=900)
+        text = (out or b'').decode('utf-8', errors='ignore')
+        return {"ok": proc.returncode == 0, "component": component, "returncode": proc.returncode, "log_tail": text.splitlines()[-40:]}
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail='Timeout instalando componente')
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 # =============================================================================
 # WEBSOCKET - Real-time alerts
@@ -290,11 +364,28 @@ async def websocket_alerts(websocket: WebSocket):
 @app.get("/", response_class=HTMLResponse)
 async def dashboard():
     """Serve the main dashboard HTML"""
-    html_path = os.path.join(os.path.dirname(__file__), "static", "index.html")
+    html_path = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(html_path):
-        return FileResponse(html_path)
-    return HTMLResponse(content="<h1>Mini-SWG Management UI</h1><p>Frontend not found</p>", status_code=404)
+        return FileResponse(html_path, headers={"Cache-Control": "no-store, max-age=0"})
+    return HTMLResponse(
+        content=(
+            "<h1>Mini-SWG Management UI</h1>"
+            f"<p>Frontend not found. Looked for: {html_path}</p>"
+            "<p>Si instalaste con una versiÃ³n vieja, borra %USERPROFILE%\\mini-swg y ejecuta INSTALL-WINDOWS.bat de nuevo.</p>"
+        ),
+        status_code=404, headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8082)
+
+
+
+
+
+
+
+
+
+

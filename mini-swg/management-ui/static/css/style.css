@@ -1,4 +1,4 @@
-* {
+﻿* {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
@@ -639,3 +639,6 @@ body.dark {
   --text-muted: #94a3b8;
   --border: #334155;
 }
+
+.badge-not_installed{background:#6b7280;color:#fff;padding:2px 8px;border-radius:999px;font-size:12px;}
+

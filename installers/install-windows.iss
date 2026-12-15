@@ -1,7 +1,5 @@
-; =============================================================================
-; Mini-SWG v1.0.0 - Inno Setup Script
-; Genera un instalador .exe profesional para Windows (sin Docker)
-; Compilar con: iscc install-windows.iss
+﻿; =============================================================================
+; Mini-SWG v1.0.0 - Inno Setup Script (autocontenido)
 ; =============================================================================
 
 #define MyAppName "Mini-SWG"
@@ -34,25 +32,20 @@ Name: "english"; MessagesFile: "compiler:default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; Instalador PowerShell simple (recomendado)
+; Instalador (interno)
 Source: "install-windows-simple.ps1"; DestDir: "{app}"; Flags: ignoreversion
-
-; Instalador PowerShell GUI (avanzado, puede tener problemas en PowerShell 5.1)
-Source: "install-windows-gui.ps1"; DestDir: "{app}"; Flags: ignoreversion
-
-; Script de verificación
-Source: "verify-install.ps1"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-; (verificar si existe, si no se omite)
+; Código fuente (autocontenido, no depende de GitHub)
+Source: "..\mini-swg\*"; DestDir: "{app}\mini-swg"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\local-dns-proxy\*"; DestDir: "{app}\local-dns-proxy"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\install-windows-gui.ps1"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\install-windows-simple.ps1"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoExit -File ""{app}\install-windows-simple.ps1"""; Description: "Lanzar Mini-SWG Instalador (Simple)"; Flags: nowait postinstall skipifsilent
+Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -NoExit -File ""{app}\install-windows-simple.ps1"""; Description: "Instalar y ejecutar Mini-SWG"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"

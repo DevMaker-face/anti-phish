@@ -1,4 +1,4 @@
-package reputation
+﻿package reputation
 
 import (
 	"context"
@@ -492,10 +492,19 @@ func (e *ReputationEngine) calculateScore(score *Score) {
 	// 2. SSL (15%)
 	if score.Details.SSLCertificate != nil && score.Details.SSLCertificate.Valid {
 		s := 5.0; desc := "Valid commercial certificate"
-		if score.Details.SSLCertificate.IsSelfSigned { s = 90; desc = "Self-signed" }
-		else if score.Details.SSLCertificate.DaysUntilExpiry < 0 { s = 80; desc = "Expired" }
-		else if score.Details.SSLCertificate.DaysUntilExpiry < 14 { s = 50; desc = "Expiring soon" }
-		else if score.Details.SSLCertificate.IsLetEncrypt { s = 10; desc = "Let's Encrypt" }
+		if score.Details.SSLCertificate.IsSelfSigned {
+			s = 90
+			desc = "Self-signed"
+		} else if score.Details.SSLCertificate.DaysUntilExpiry < 0 {
+			s = 80
+			desc = "Expired"
+		} else if score.Details.SSLCertificate.DaysUntilExpiry < 14 {
+			s = 50
+			desc = "Expiring soon"
+		} else if score.Details.SSLCertificate.IsLetEncrypt {
+			s = 10
+			desc = "Let's Encrypt"
+		}
 		if score.Details.SSLCertificate.KeySize > 0 && score.Details.SSLCertificate.KeySize < 2048 { s += 20; desc += " (weak key)" }
 		if !score.Details.SSLCertificate.HasSCTs { s += 10; desc += " (no CT logs)" }
 		factors = append(factors, Factor{"ssl_certificate", 15, math.Min(s, 100), desc})
@@ -589,3 +598,4 @@ func (e *ReputationEngine) Stats() map[string]interface{} {
 	e.whoisCache.Range(func(_, _ interface{}) bool { wc++; return true })
 	return map[string]interface{}{"reputation_cache": c, "whois_cache": wc, "cache_ttl_hours": e.cacheTTL.Hours()}
 }
+

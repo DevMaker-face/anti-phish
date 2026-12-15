@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 Content Analysis API - FastAPI service for phishing/content analysis
 """
@@ -10,13 +10,28 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Dict, List, Optional, Any
+from pydantic import BaseModel, HttpUrl
+import os
 
 import httpx
-import redis.asyncio as redis
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, HttpUrl
-from prometheus_client import Counter, Histogram, Gauge, generate_latest
+try:
+    import redis.asyncio as redis
+except Exception:
+    redis = None
+try:
+    from prometheus_client import Counter, Histogram, Gauge, generate_latest
+except Exception:
+    class _Noop:
+        def labels(self, *a, **k): return self
+        def inc(self, *a, **k): return None
+        def observe(self, *a, **k): return None
+        def set(self, *a, **k): return None
+    def Counter(*a, **k): return _Noop()
+    def Histogram(*a, **k): return _Noop()
+    def Gauge(*a, **k): return _Noop()
+    def generate_latest(): return b''
 from starlette.responses import Response
 
 # Metrics
@@ -27,7 +42,7 @@ CACHE_HITS = Counter('content_api_cache_hits_total', 'Cache hits', ['type'])
 CACHE_MISSES = Counter('content_api_cache_misses_total', 'Cache misses', ['type'])
 
 # Global clients
-redis_client: Optional[redis.Redis] = None
+redis_client: Optional[Any] = None
 http_client: Optional[httpx.AsyncClient] = None
 opa_url = "http://opa:8181"
 
@@ -107,7 +122,7 @@ async def lifespan(app: FastAPI):
     
     # Initialize Redis
     try:
-        redis_client = redis.from_url("redis://redis:6379", decode_responses=True)
+        redis_client = redis.from_url(os.getenv('REDIS_URL','redis://127.0.0.1:6379'), decode_responses=True)
         await redis_client.ping()
         print("Redis connected")
     except Exception as e:
@@ -803,3 +818,10 @@ async def clear_cache():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+
+
+
+
+
+
+

@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"context"
@@ -494,7 +494,6 @@ func parseJSONItem(item interface{}, feed FeedConfig) *ThreatIndicator {
 	}
 	
 	value := ""
-	indType := "unknown"
 	
 	// Try indicator field
 	if feed.IndicatorField != "" {
@@ -736,3 +735,4 @@ func printFinalStats() {
 	log.Printf("Last run: %v", stats.LastRun)
 	log.Printf("Last duration: %v", stats.Duration)
 }
+
