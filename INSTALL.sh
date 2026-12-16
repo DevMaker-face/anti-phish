@@ -210,13 +210,13 @@ info "Iniciando servicios..."
 
 # Start DNS proxy
 if [ -f "$INSTALL_DIR/bin/antiphish-dns" ]; then
-    info "Iniciando DNS Proxy (puerto 5353)..."
+    info "Iniciando DNS Proxy (puerto 5354)..."
     mkdir -p "$LOG_DIR"
     nohup "$INSTALL_DIR/bin/antiphish-dns" >"$LOG_DIR/dns-proxy.out.log" 2>"$LOG_DIR/dns-proxy.err.log" &
     echo $! > "$LOG_DIR/dns-proxy.pid"
     sleep 2
-    if curl -fsS "http://127.0.0.1:5353/health" >/dev/null 2>&1 || nc -z 127.0.0.1 5353 >/dev/null 2>&1; then
-        ok "DNS Proxy activo en puerto 5353"
+    if curl -fsS "http://127.0.0.1:5354/health" >/dev/null 2>&1 || nc -z 127.0.0.1 5354 >/dev/null 2>&1; then
+        ok "DNS Proxy activo en puerto 5354"
     else
         warn "DNS Proxy iniciado (ver logs)"
     fi
@@ -272,4 +272,5 @@ if need_cmd xdg-open; then xdg-open "http://127.0.0.1:8082" >/dev/null 2>&1 || t
 elif need_cmd open; then open "http://127.0.0.1:8082" >/dev/null 2>&1 || true
 elif need_cmd termux-open-url; then termux-open-url "http://127.0.0.1:8082" >/dev/null 2>&1 || true
 fi
+
 

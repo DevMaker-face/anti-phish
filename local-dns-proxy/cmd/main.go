@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"context"
@@ -127,6 +127,7 @@ var (
 )
 
 func main() {
+	fmt.Fprintln(os.Stderr, "=== MAIN STARTED ===")
 	var (
 		showVersion   = flag.Bool("version", false, "Show version")
 		showHelp      = flag.Bool("help", false, "Show help")
@@ -207,28 +208,91 @@ func main() {
 
 	go func() {
 		if err := server.ListenAndServe(); err != nil {
-			log.Fatalf("UDP server failed: %v", err)
+			log.Printf("Warning: UDP server failed (port 5353 needs admin): %v", err)
 		}
 	}()
 
 	go func() {
 		if err := tcpServer.ListenAndServe(); err != nil {
-			log.Fatalf("TCP server failed: %v", err)
+			log.Printf("Warning: TCP server failed: %v", err)
 		}
 	}()
 
+	log.Printf("About to start stats HTTP server goroutine...")
+	go startStatsServer()
+	log.Printf("Stats HTTP server goroutine launched")
+	
+	log.Printf("Stats HTTP server started on 127.0.0.1:8053")
+
+	log.Printf("Waiting for signals...")
+	
 	if *runOnce {
 		time.Sleep(2 * time.Second)
 		log.Println("Test run complete")
 		return
 	}
 
+	log.Printf("About to wait for signals...")
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
+	sig := <-sigCh
+	log.Printf("Received signal: %v", sig)
 	log.Println("Shutting down...")
 	server.Shutdown()
 	tcpServer.Shutdown()
+	log.Println("Main function returning")
+}
+
+
+
+
+
+// Stats tracking
+var (
+	statsMu          sync.Mutex
+	totalQueries     int64
+	blockedDomains   int64
+	threatsDetected  int64
+)
+
+// startStatsServer starts the HTTP stats server
+func startStatsServer() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/stats", handleStats)
+	mux.HandleFunc("/health", handleHealth)
+	
+	addr := "127.0.0.1:8053"
+	log.Printf("Starting stats HTTP server on %s", addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		log.Printf("Stats HTTP server failed: %v", err)
+	}
+}
+
+func handleStats(w http.ResponseWriter, r *http.Request) {
+	statsMu.Lock()
+	defer statsMu.Unlock()
+	
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"total_queries":%d,"blocked_domains":%d,"threats_detected":%d}`, totalQueries, blockedDomains, threatsDetected)
+}
+
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"status":"healthy"}`)
+}
+
+// incrementStats increments the appropriate counter
+func incrementStats(queryType string) {
+	statsMu.Lock()
+	defer statsMu.Unlock()
+	
+	totalQueries++
+	switch queryType {
+	case "blocked":
+		blockedDomains++
+	case "threat":
+		threatsDetected++
+	}
 }
 
 func printHelp() {
@@ -300,7 +364,7 @@ func loadConfig(configFile string) {
 
 	// Set defaults for missing values
 	if cfg.Server.Listen == "" {
-		cfg.Server.Listen = "127.0.0.1:5353"
+		cfg.Server.Listen = "127.0.0.1:5354"
 	}
 	if len(cfg.Server.Upstream) == 0 {
 		cfg.Server.Upstream = []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}
@@ -344,7 +408,7 @@ func loadConfig(configFile string) {
 func defaultConfig() Config {
 	return Config{
 		Server: ServerConfig{
-			Listen:   "127.0.0.1:5353",
+			Listen:   "127.0.0.1:5354",
 			Upstream: []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"},
 			Timeout:  "5s",
 		},
@@ -668,6 +732,7 @@ func handleDNSRequest(w dns.ResponseWriter, r *dns.Msg) {
 		
 		if isWhitelisted(domain) {
 			forwardUpstream(w, r)
+			incrementStats("allowed")
 			return
 		}
 
@@ -676,6 +741,7 @@ func handleDNSRequest(w dns.ResponseWriter, r *dns.Msg) {
 			logBlocked(domain, q.Name, "blocklist")
 			msg.Rcode = dns.RcodeNameError
 			w.WriteMsg(msg)
+			incrementStats("blocked")
 			return
 		}
 
@@ -684,6 +750,7 @@ func handleDNSRequest(w dns.ResponseWriter, r *dns.Msg) {
 			logBlocked(domain, q.Name, "heuristic")
 			msg.Rcode = dns.RcodeNameError
 			w.WriteMsg(msg)
+			incrementStats("blocked")
 			return
 		}
 
@@ -697,11 +764,13 @@ func handleDNSRequest(w dns.ResponseWriter, r *dns.Msg) {
 				logBlocked(domain, q.Name, fmt.Sprintf("reputation:%.0f", score.Score))
 				msg.Rcode = dns.RcodeNameError
 				w.WriteMsg(msg)
+				incrementStats("threat")
 				return
 			}
 		}
 
 		forwardUpstream(w, r)
+		incrementStats("allowed")
 		return
 	}
 }
@@ -1156,3 +1225,4 @@ func showStatus() {
 		exec.Command("sc.exe", "query", "AntiPhishDNS").Run()
 	}
 }
+

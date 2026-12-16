@@ -1,8 +1,8 @@
-# Anti-Phish DNS Proxy Configuration
+﻿# Anti-Phish DNS Proxy Configuration
 # Copy to ~/.config/antiphish-dns/config.yaml or /etc/antiphish-dns/config.yaml
 
 server:
-  listen: "127.0.0.1:5353"
+  listen: "127.0.0.1:5354"
   upstream: 
     - "1.1.1.1:53"
     - "8.8.8.8:53"
@@ -139,3 +139,4 @@ logging:
 system:
   auto_configure_dns: true
   backup_dns: "1.1.1.1"
+

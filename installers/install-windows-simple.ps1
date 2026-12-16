@@ -256,14 +256,14 @@ Install-VisualCppBuildTools
 
 # Reserve UDP port 5353 for DNS proxy (allows non-admin binding)
 function Reserve-DnsPort {
-    Write-Info "Reservando puerto 5353 para DNS proxy..."
+    Write-Info "Reservando puerto 5354 para DNS proxy..."
     try {
         # Reserve the UDP port range so non-admin processes can bind to it
-        netsh int ipv4 add excludedportrange protocol=udp startport=5353 numberofports=1 store=persistent 2>$null
+        netsh int ipv4 add excludedportrange protocol=udp startport=5354 numberofports=1 store=persistent 2>$null
         Write-Success "Puerto 5353 reservado para DNS proxy"
         return $true
     } catch {
-        Write-Warning "No se pudo reservar puerto 5353: $($_.Exception.Message)"
+        Write-Warning "No se pudo reservar puerto 5354: $($_.Exception.Message)"
         return $false
     }
 }
@@ -609,7 +609,7 @@ if (Get-Command redis-server -ErrorAction SilentlyContinue) {
 $dnsBin = "$INSTALL_DIR\bin\antiphish-dns.exe"
 if (Test-Path $dnsBin) {
     # Port 5353 reserved in PASO 1 for non-admin binding
-    Write-Info "Iniciando DNS Proxy (puerto 5353)..."
+    Write-Info "Iniciando DNS Proxy (puerto 5354)..."
     try { 
         Start-Process -FilePath $dnsBin -WorkingDirectory "$INSTALL_DIR\local-dns-proxy" -RedirectStandardOutput "$INSTALL_DIR\logs\dns-proxy.out.log" -RedirectStandardError "$INSTALL_DIR\logs\dns-proxy.err.log" -WindowStyle Hidden | Out-Null
         Write-Success "DNS Proxy iniciado"
@@ -631,9 +631,9 @@ if ((Test-Path $mitmCfg) -and (Get-Command $pythonExe -ErrorAction SilentlyConti
     Write-Warning "mitmproxy no instalado (requiere Visual C++ Build Tools en Windows ARM64). TLS inspection no disponible."
 }
 
-# Configurar DNS del sistema a 127.0.0.1:5353 (proteccion automatica)
+# Configurar DNS del sistema a 127.0.0.1:5354 (proteccion automatica)
 if (Test-Path $dnsBin) {
-    Write-Info "Configurando DNS del sistema a 127.0.0.1:5353..."
+    Write-Info "Configurando DNS del sistema a 127.0.0.1:5354..."
     try {
         $adapters = Get-NetAdapter | Where-Object { $_.Status -eq "Up" -and $_.InterfaceDescription -notlike "*Virtual*" -and $_.InterfaceDescription -notlike "*Hyper-V*" }
         foreach ($adapter in $adapters) {
@@ -657,7 +657,7 @@ Write-Host ""
 Write-Host "Servicios:" -ForegroundColor Cyan
 Write-Host "  Management UI: http://127.0.0.1:8082" -ForegroundColor Cyan
 Write-Host "  Content API:   http://127.0.0.1:8000/health" -ForegroundColor Cyan
-Write-Host "  DNS Proxy:     127.0.0.1:5353 (si fue compilado)" -ForegroundColor Cyan
+Write-Host "  DNS Proxy:     127.0.0.1:5354 (si fue compilado)" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "Archivos importantes:" -ForegroundColor Cyan
 Write-Host "  Configuración:     $INSTALL_DIR\mini-swg\.env" -ForegroundColor Cyan
@@ -678,6 +678,8 @@ Write-Host "  4. Edita .env para configurar alertas (Telegram, Email, etc.)" -Fo
 Write-Host ""
 Write-Host "Presiona Enter para salir..." -ForegroundColor Cyan
 Read-Host
+
+
 
 
 
