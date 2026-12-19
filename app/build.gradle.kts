@@ -10,7 +10,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aistudio.miniswg.qtvxkn"
+        applicationId = "com.inse_eirl.miniswg.qtvxkh"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
