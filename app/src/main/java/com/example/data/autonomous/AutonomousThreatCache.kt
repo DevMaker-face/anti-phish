@@ -32,6 +32,7 @@ data class AutonomousSettings(
     val preferredBrowserPackage: String = "",
     val enablePublicSpamPhoneFeeds: Boolean = false,
     val postCallReportNotification: Boolean = true,
+    val appLanguageTag: String = "",
     val minAlertScore: Int = 50,
     val autoBlockThreshold: Int = 75
 )
@@ -132,6 +133,7 @@ object AutonomousThreatCache {
                 preferredBrowserPackage = j.optString("preferredBrowserPackage", ""),
                 enablePublicSpamPhoneFeeds = j.optBoolean("enablePublicSpamPhoneFeeds", false),
                 postCallReportNotification = j.optBoolean("postCallReportNotification", true),
+                appLanguageTag = j.optString("appLanguageTag", ""),
                 minAlertScore = j.optInt("minAlertScore", 50).coerceIn(20, 95),
                 autoBlockThreshold = j.optInt("autoBlockThreshold", 75).coerceIn(40, 100)
             )
@@ -153,10 +155,28 @@ object AutonomousThreatCache {
             put("preferredBrowserPackage", settings.preferredBrowserPackage)
             put("enablePublicSpamPhoneFeeds", settings.enablePublicSpamPhoneFeeds)
             put("postCallReportNotification", settings.postCallReportNotification)
+            put("appLanguageTag", settings.appLanguageTag)
             put("minAlertScore", settings.minAlertScore.coerceIn(20, 95))
             put("autoBlockThreshold", settings.autoBlockThreshold.coerceIn(40, 100))
         }
         prefs(context).edit().putString(KEY_SETTINGS, j.toString()).apply()
+    }
+
+    fun getAppLanguageTag(context: Context): String {
+        val raw = prefs(context).getString(KEY_SETTINGS, null) ?: return ""
+        return runCatching { JSONObject(raw).optString("appLanguageTag", "") }.getOrDefault("")
+    }
+
+    fun saveAppLanguageTagSync(context: Context, tag: String) {
+        val p = prefs(context)
+        val raw = p.getString(KEY_SETTINGS, null)
+        val j = if (raw != null) {
+            runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+        } else {
+            JSONObject()
+        }
+        j.put("appLanguageTag", tag)
+        p.edit().putString(KEY_SETTINGS, j.toString()).commit()
     }
 
     fun setDnsVpnDesired(context: Context, desired: Boolean) {

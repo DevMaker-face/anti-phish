@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhoneDisabled
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -92,8 +94,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.autonomous.AutonomousThreatCache
 import com.example.data.autonomous.ThreatFeedSyncJobService
 import com.example.data.autonomous.ThreatNotificationHelper
+import com.example.data.i18n.AppLanguage
+import com.example.data.i18n.AppLocaleHelper
 import com.example.data.model.AppDestination
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.components.AnalysisResultDialog
@@ -103,6 +108,7 @@ import com.example.ui.components.ToastBanner
 import com.example.ui.screens.ConfigScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FraudNumbersScreen
+import com.example.ui.screens.ManualDialog
 import com.example.ui.screens.ThreatsScreen
 import com.example.ui.theme.LocalSwgColors
 import com.example.ui.theme.MiniSwgTheme
@@ -133,6 +139,11 @@ class MainActivity : ComponentActivity() {
     private val incomingSharedTextState = mutableStateOf<String?>(null)
     private val incomingDestinationState = mutableStateOf<String?>(null)
     private val incomingReportCallState = mutableStateOf<Pair<String, String>?>(null)
+
+    override fun attachBaseContext(newBase: Context) {
+        val lang = AppLanguage.fromTag(AutonomousThreatCache.getAppLanguageTag(newBase))
+        super.attachBaseContext(AppLocaleHelper.createLocalizedContext(newBase, lang))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -220,6 +231,7 @@ private fun MiniSwgApp(
     var configInitialTab by rememberSaveable { mutableStateOf("shields") }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var localToast by remember { mutableStateOf<ToastMessage?>(null) }
+    var showManualDialog by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
@@ -394,6 +406,15 @@ private fun MiniSwgApp(
                             }
                             Spacer(modifier = Modifier.weight(1f))
                             IconButton(
+                                onClick = { showManualDialog = true },
+                                modifier = Modifier.testTag("open_manual_rail_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MenuBook,
+                                    contentDescription = stringResource(R.string.manual_open_cd)
+                                )
+                            }
+                            IconButton(
                                 onClick = { viewModel.toggleDarkMode() },
                                 modifier = Modifier
                                     .padding(bottom = 12.dp)
@@ -509,6 +530,16 @@ private fun MiniSwgApp(
                                     }
 
                                     if (!useRail) {
+                                        IconButton(
+                                            onClick = { showManualDialog = true },
+                                            modifier = Modifier.testTag("open_manual_topbar_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.MenuBook,
+                                                contentDescription = stringResource(R.string.manual_open_cd),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         IconButton(
                                             onClick = { viewModel.toggleDarkMode() },
                                             modifier = Modifier.testTag("toggle_dark_mode_button")
@@ -635,6 +666,21 @@ private fun MiniSwgApp(
                 navigateTo(AppDestination.FRAUD_NUMBERS)
             },
             onDismiss = { viewModel.dismissSmsDialog() }
+        )
+    }
+
+    if (showManualDialog) {
+        val currentLang = remember(state.autonomousSettings.appLanguageTag) {
+            AppLanguage.fromTag(state.autonomousSettings.appLanguageTag)
+        }
+        ManualDialog(
+            currentLanguage = currentLang,
+            onDismiss = { showManualDialog = false },
+            onOpenLanguagePicker = {
+                showManualDialog = false
+                configInitialTab = "shields"
+                navigateTo(AppDestination.CONFIG)
+            }
         )
     }
 }

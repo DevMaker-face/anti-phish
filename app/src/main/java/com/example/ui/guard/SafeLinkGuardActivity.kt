@@ -1,5 +1,6 @@
 package com.example.ui.guard
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -60,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.autonomous.AutonomousThreatCache
 import com.example.data.autonomous.UrlInspectionPrep
 import com.example.data.autonomous.UrlUnshortener
+import com.example.data.i18n.AppLanguage
+import com.example.data.i18n.AppLocaleHelper
 import com.example.data.engine.EmailSpoofingAnalyzer
 import com.example.data.engine.ReputationEngine
 import com.example.data.engine.SmishingAnalyzer
@@ -106,6 +109,11 @@ private sealed interface GuardUiState {
  * Safe destinations open automatically in the real browser/dialer/email app with zero friction.
  */
 class SafeLinkGuardActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        val lang = AppLanguage.fromTag(AutonomousThreatCache.getAppLanguageTag(newBase))
+        super.attachBaseContext(AppLocaleHelper.createLocalizedContext(newBase, lang))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

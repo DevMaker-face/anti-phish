@@ -29,9 +29,15 @@
     <string name="fraud_numbers_subtitle">Base comunitaria compartida (estándar E.164)</string>
 
     <string name="config_title">Ajustes</string>
-    <string name="config_subtitle">Escudos autónomos, motor DNS/TLS y cuenta</string>
+    <string name="config_subtitle">Escudos autónomos, idioma, cuenta y motor DNS</string>
     <string name="tab_shields">Escudos</string>
     <string name="tab_dns">Motor DNS</string>
+
+    <string name="language_row_title">Idioma de la aplicación</string>
+    <string name="language_dialog_title">Seleccionar idioma</string>
+    <string name="language_change_btn">Cambiar</string>
+    <string name="language_system_option">Sistema (automático)</string>
+    <string name="manual_open_cd">Abrir manual de uso</string>
 
     <string name="notification_channel_name">Alertas de seguridad Mini-SWG</string>
     <string name="notification_channel_desc">Avisos inmediatos locales cuando se detectan llamadas, SMS, correos o enlaces fraudulentos.</string>

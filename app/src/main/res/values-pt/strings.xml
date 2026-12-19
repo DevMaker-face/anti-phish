@@ -1,0 +1,59 @@
+<resources>
+    <string name="app_name">Mini-SWG</string>
+    <string name="app_subtitle">Proteção Antifraude no Dispositivo</string>
+    <string name="app_version">v1.1.0</string>
+    <string name="search_placeholder">Buscar CVEs, URLs, números...</string>
+
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_threats">Ameaças</string>
+    <string name="nav_fraud_numbers">Números</string>
+    <string name="nav_config">Ajustes</string>
+
+    <string name="dashboard_title">Painel Principal</string>
+    <string name="dashboard_subtitle">Proteção local neste dispositivo e comunidade</string>
+    <string name="stat_total_scans">Varreduras</string>
+    <string name="stat_zero_days">Zero-Days</string>
+    <string name="stat_feed_iocs">IOCs em Feeds</string>
+    <string name="stat_fraud_numbers">Núm. Fraude</string>
+    <string name="recent_activity_title">Atividade Recente</string>
+    <string name="threats_chart_title">Ameaças ao Longo do Tempo</string>
+    <string name="empty_recent_activity">Nenhuma análise recente neste dispositivo</string>
+    <string name="empty_threats_chart">Os escudos autônomos registrarão aqui a atividade detectada</string>
+
+    <string name="threats_title">Inteligência de Ameaças</string>
+    <string name="threats_subtitle">Zero-days (CISA KEV), feeds IOC e registro local</string>
+    <string name="empty_threats_list">Nenhum evento recente registrado</string>
+    <string name="threat_feeds_title">Feeds Públicos de Ameaças</string>
+
+    <string name="fraud_numbers_title">Números Fraudulentos</string>
+    <string name="fraud_numbers_subtitle">Base comunitária compartilhada (padrão E.164)</string>
+
+    <string name="config_title">Ajustes</string>
+    <string name="config_subtitle">Escudos autônomos, idioma, conta e motor DNS</string>
+    <string name="tab_shields">Escudos</string>
+    <string name="tab_dns">Motor DNS</string>
+
+    <string name="language_row_title">Idioma do aplicativo</string>
+    <string name="language_dialog_title">Selecionar idioma</string>
+    <string name="language_change_btn">Alterar</string>
+    <string name="language_system_option">Sistema (automático)</string>
+    <string name="manual_open_cd">Abrir manual do usuário</string>
+
+    <string name="notification_channel_name">Alertas de segurança Mini-SWG</string>
+    <string name="notification_channel_desc">Avisos locais imediatos ao detectar chamadas, SMS, e-mails ou links fraudulentos.</string>
+    <string name="notification_listener_label">Escudo SMS e E-mail Mini-SWG</string>
+    <string name="link_guard_label">Verificar link (Mini-SWG)</string>
+    <string name="dns_vpn_channel_name">Filtro DNS Local Mini-SWG</string>
+    <string name="dns_vpn_notif_title">Filtro DNS antiphishing ativo</string>
+    <string name="dns_vpn_notif_desc">Bloqueando domínios maliciosos localmente neste dispositivo.</string>
+    <string name="share_analyze_label">Analisar com Mini-SWG</string>
+    <string name="process_text_analyze_label">Verificar no Mini-SWG</string>
+
+    <string name="auto_protection_title">Proteção Autônoma</string>
+    <string name="auto_protection_subtitle">Detecta chamadas, SMS, e-mails e links em tempo real sem digitar</string>
+
+    <string name="cd_toggle_theme">Alternar tema claro/escuro</string>
+    <string name="cd_refresh_intel">Atualizar inteligência de ameaças</string>
+    <string name="cd_clear_search">Limpar busca</string>
+    <string name="cd_close">Fechar</string>
+</resources>

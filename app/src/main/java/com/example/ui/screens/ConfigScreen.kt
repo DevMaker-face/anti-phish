@@ -19,11 +19,17 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import android.app.Activity
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -32,8 +38,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.autonomous.AutonomousSettings
+import com.example.data.autonomous.AutonomousThreatCache
+import com.example.data.i18n.AppLanguage
+import com.example.data.i18n.AppLocaleHelper
 import com.example.data.model.DnsConfig
 import com.example.data.model.TlsConfig
 import com.example.ui.auth.onGoogleSignInClicked
@@ -88,6 +99,10 @@ fun ConfigScreen(
         if (initialTab.isNotBlank()) activeTab = initialTab
     }
     var isAuthLoading by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    val currentLanguage = remember(state.autonomousSettings.appLanguageTag) {
+        AppLanguage.fromTag(state.autonomousSettings.appLanguageTag)
+    }
 
     var dnsEnabled by rememberSaveable { mutableStateOf(state.settings.dns.enabled) }
     var dnsUpstream by rememberSaveable { mutableStateOf(state.settings.dns.upstreamDns.joinToString("\n")) }
@@ -158,15 +173,54 @@ fun ConfigScreen(
 
         when (activeTab) {
             "shields" -> item {
-                AutonomousProtectionCard(
-                    shieldStatus = state.shieldStatus,
-                    autonomousSettings = state.autonomousSettings,
-                    onUpdateSettings = onUpdateAutonomousSettings,
-                    onRefreshStatus = onRefreshAutonomousStatus,
-                    showAdvancedToggles = true,
-                    onSyncPublicSpam = onSyncPublicSpam,
-                    isSyncingPublicSpam = state.isSyncingPublicSpam
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SwgCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Language,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.language_row_title),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = currentLanguage.nativeLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showLanguageDialog = true },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("select_language_button"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(stringResource(R.string.language_change_btn))
+                            }
+                        }
+                    }
+
+                    AutonomousProtectionCard(
+                        shieldStatus = state.shieldStatus,
+                        autonomousSettings = state.autonomousSettings,
+                        onUpdateSettings = onUpdateAutonomousSettings,
+                        onRefreshStatus = onRefreshAutonomousStatus,
+                        showAdvancedToggles = true,
+                        onSyncPublicSpam = onSyncPublicSpam,
+                        isSyncingPublicSpam = state.isSyncingPublicSpam
+                    )
+                }
             }
 
             "dns" -> item {
@@ -420,5 +474,60 @@ fun ConfigScreen(
                 }
             }
         }
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(stringResource(R.string.language_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = lang == currentLanguage
+                        val displayLabel = if (lang == AppLanguage.SYSTEM) {
+                            stringResource(R.string.language_system_option)
+                        } else {
+                            lang.nativeLabel
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    showLanguageDialog = false
+                                    if (lang != currentLanguage) {
+                                        AutonomousThreatCache.saveAppLanguageTagSync(context, lang.tag)
+                                        onUpdateAutonomousSettings(
+                                            state.autonomousSettings.copy(appLanguageTag = lang.tag)
+                                        )
+                                        AppLocaleHelper.syncWithSystemLocaleManager(context, lang)
+                                        (context as? Activity)?.recreate()
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("language_option_${lang.tag.ifBlank { "system" }}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = displayLabel,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showLanguageDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(stringResource(R.string.cd_close))
+                }
+            }
+        )
     }
 }
