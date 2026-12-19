@@ -84,9 +84,9 @@ fun ManualContentSection(
         else -> "Manual de Instalación, Configuración y Uso"
     }
     val headerSubtitle = when (langCode) {
-        "en" -> "INSE EIRL desarrollos · Step-by-step guide for beginners and advanced users with UI illustrations and real-life examples."
-        "pt" -> "INSE EIRL desarrollos · Guia passo a passo para iniciantes e avançados com ilustrações visuais e exemplos reais."
-        else -> "INSE EIRL desarrollos · Guía paso a paso para todos los niveles con ilustraciones de referencia de la interfaz y ejemplos reales."
+        "en" -> "INSE EIRL · Step-by-step guide for beginners and advanced users with UI illustrations and real-life examples."
+        "pt" -> "INSE EIRL · Guia passo a passo para iniciantes e avançados com ilustrações visuais e exemplos reais."
+        else -> "INSE EIRL · Guía paso a paso para todos los niveles con ilustraciones de referencia de la interfaz y ejemplos reales."
     }
     val noteBanner = when (langCode) {
         "en" -> "Note: The images below are visual UI guide illustrations matching Mini-SWG's real screens and workflows (not raw emulator captures)."
@@ -318,7 +318,7 @@ private fun buildManualSections(lang: String): List<ManualGuideSection> {
                 imageRes = R.drawable.img_manual_dashboard,
                 imageCaption = "Main Dashboard: live status, KPIs & 5 shields",
                 bullets = listOf(
-                    "Install the official APK provided by INSE EIRL desarrollos. If prompted by Android, allow 'Install unknown apps' only during installation.",
+                    "Install the official APK provided by INSE EIRL. If prompted by Android, allow 'Install unknown apps' only during installation.",
                     "Open Mini-SWG: the app immediately starts syncing zero-API-key CISA KEV vulnerabilities and schedules an automatic 6-hour background refresh.",
                     "No API keys are required for VirusTotal, Abuse.ch, OTX, or WHOIS — everything runs locally on this phone.",
                     "Optional: sign in with Google under the Numbers tab to join the shared community fraud phone directory."
@@ -403,7 +403,7 @@ private fun buildManualSections(lang: String): List<ManualGuideSection> {
                 imageRes = R.drawable.img_manual_dashboard,
                 imageCaption = "Painel Principal: métricas e estado dos 5 escudos",
                 bullets = listOf(
-                    "Instale o APK oficial fornecido por INSE EIRL desarrollos. Se solicitado pelo Android, autorize 'Instalar apps desconhecidas' apenas durante a instalação.",
+                    "Instale o APK oficial fornecido por INSE EIRL. Se solicitado pelo Android, autorize 'Instalar apps desconhecidas' apenas durante a instalação.",
                     "Ao abrir, o Mini-SWG sincroniza o catálogo público CISA KEV e agenda atualização automática a cada 6 horas.",
                     "Não precisa de chaves API (VirusTotal, Abuse.ch, OTX ou WHOIS).",
                     "Opcional: entre com Google na aba Números para consultar e reportar fraudes com a comunidade."
@@ -482,7 +482,7 @@ private fun buildManualSections(lang: String): List<ManualGuideSection> {
                 imageRes = R.drawable.img_manual_dashboard,
                 imageCaption = "Panel Principal: métricas en vivo y estado de los 5 escudos",
                 bullets = listOf(
-                    "Descarga o instala el APK oficial proporcionado por INSE EIRL desarrollos. Si el sistema Android lo solicita, autoriza 'Instalar apps desconocidas' únicamente durante la instalación.",
+                    "Descarga o instala el APK oficial proporcionado por INSE EIRL. Si el sistema Android lo solicita, autoriza 'Instalar apps desconocidas' únicamente durante la instalación.",
                     "Al abrir Mini-SWG por primera vez, se sincronizan automáticamente las vulnerabilidades Zero-Day (CISA KEV) y se programa una actualización automática cada 6 horas.",
                     "No necesitas crear cuentas externas ni escribir API keys (VirusTotal, Abuse.ch, OTX ni WHOIS).",
                     "Opcional: en la pestaña Números, inicia sesión con Google para consultar y reportar teléfonos fraudulentos con otros usuarios."
@@ -501,7 +501,7 @@ private fun buildManualSections(lang: String): List<ManualGuideSection> {
                     "NIVEL INTERMEDIO (5 min): Activa 'Escudo de llamadas (Vishing)' y 'Escudo SMS, Correo y Chat'. Si quieres cobertura extra, activa 'Listas públicas de llamadas spam (opcional)' (FTC DNC Top 5,000 + AI-Number-Blocklist).",
                     "NIVEL AVANZADO (10 min): Activa 'Filtro DNS Local (VPN sin servidor)'. En 'Inicio automático y persistencia', entra a 'VPN siempre activa' (Android 15/16) para que el escudo arranque solo al encender el móvil y pon 'Batería sin restricción'."
                 ),
-                exampleBox = "Consejo Xiaomi / MIUI / Samsung" to "En móviles Xiaomi o Samsung, activa también 'Inicio automático' y 'Sin restricciones de batería' en Ajustes → Apps → Mini-SWG."
+                exampleBox = "Consejo Anti-Cierre (Xiaomi / Samsung)" to "1. En Ajustes → Escudos pulsa 'Inicio automático y multitarea' y autorízalo.\n2. En apps recientes, mantén pulsada Mini-SWG y activa el Candado 🔒 para que el limpiador de memoria nunca la mate.\n3. Activa 'VPN siempre activa' en ajustes de red para blindaje continuo a nivel de sistema."
             ),
             ManualGuideSection(
                 id = "links",

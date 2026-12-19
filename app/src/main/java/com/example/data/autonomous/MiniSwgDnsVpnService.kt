@@ -1,5 +1,6 @@
 package com.example.data.autonomous
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,8 +15,10 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
@@ -97,6 +100,9 @@ class MiniSwgDnsVpnService : VpnService() {
             .setContentTitle(getString(R.string.dns_vpn_notif_title))
             .setContentText(getString(R.string.dns_vpn_notif_desc))
             .setOngoing(true)
+            .setAutoCancel(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
             .build()
@@ -724,8 +730,31 @@ class MiniSwgDnsVpnService : VpnService() {
         stopSelf()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (AutonomousThreatCache.isDnsVpnDesired(this)) {
+            Log.i(TAG, "Task removed from recents; re-asserting DNS VPN foreground service survival")
+            scheduleWatchdogResurrection(this, delayMs = 1500L)
+            runCatching {
+                val restartIntent = Intent(applicationContext, MiniSwgDnsVpnService::class.java).apply {
+                    action = ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ContextCompat.startForegroundService(applicationContext, restartIntent)
+                } else {
+                    startService(restartIntent)
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
+        val wasDesired = AutonomousThreatCache.isDnsVpnDesired(this)
         stopVpn()
+        if (wasDesired) {
+            Log.w(TAG, "MiniSwgDnsVpnService destroyed unexpectedly while still desired; scheduling immediate revival")
+            scheduleWatchdogResurrection(this, delayMs = 1000L)
+        }
         super.onDestroy()
     }
 
@@ -740,6 +769,27 @@ class MiniSwgDnsVpnService : VpnService() {
 
         const val ACTION_START = "com.example.miniswg.DNS_VPN_START"
         const val ACTION_STOP = "com.example.miniswg.DNS_VPN_STOP"
+
+        fun scheduleWatchdogResurrection(context: Context, delayMs: Long = 1000L) {
+            runCatching {
+                val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+                val healIntent = Intent(context.applicationContext, MiniSwgBootReceiver::class.java).apply {
+                    action = MiniSwgBootReceiver.ACTION_WATCHDOG_HEAL
+                }
+                val pi = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    8802,
+                    healIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val triggerAt = SystemClock.elapsedRealtime() + delayMs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }
+            }
+        }
 
         private const val LOCAL_TUN_IP = "10.111.222.1"
         private const val VIRTUAL_DNS_IP = "10.111.222.2"

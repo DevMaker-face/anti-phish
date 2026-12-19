@@ -95,6 +95,7 @@
             android:name=".data.autonomous.MiniSwgDnsVpnService"
             android:exported="true"
             android:foregroundServiceType="specialUse"
+            android:stopWithTask="false"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
@@ -108,6 +109,7 @@
         <service
             android:name=".data.autonomous.MiniSwgCallScreeningService"
             android:exported="true"
+            android:stopWithTask="false"
             android:permission="android.permission.BIND_SCREENING_SERVICE">
             <intent-filter>
                 <action android:name="android.telecom.CallScreeningService" />
@@ -118,6 +120,7 @@
         <service
             android:name=".data.autonomous.MiniSwgNotificationListener"
             android:exported="true"
+            android:stopWithTask="false"
             android:label="@string/notification_listener_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -131,7 +134,7 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- Auto-restart periodic sync and attempt safe DNS shield recovery on boot or app update -->
+        <!-- Auto-restart periodic sync and attempt safe DNS shield recovery on boot, fastboot or watchdog trigger -->
         <receiver
             android:name=".data.autonomous.MiniSwgBootReceiver"
             android:enabled="true"
@@ -139,6 +142,10 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.example.miniswg.WATCHDOG_HEAL" />
             </intent-filter>
         </receiver>
     </application>

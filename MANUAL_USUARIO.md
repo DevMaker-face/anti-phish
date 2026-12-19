@@ -1,6 +1,6 @@
 # Manual de Instalación, Configuración y Uso — Mini-SWG (Android)
 
-> **Desarrollado por INSE EIRL desarrollos**  
+> **Desarrollado por INSE EIRL**  
 > Guía práctica paso a paso diseñada para **todos los niveles** (principiante, intermedio y avanzado), con ejemplos reales e ilustraciones guía de la interfaz ubicadas en `app/src/main/res/drawable/`.
 >
 > *Nota: Las imágenes incluidas son ilustraciones guía fieles a las pantallas reales de la aplicación.*
@@ -13,7 +13,7 @@
 | :---: | :---: |
 | ![Panel Principal](app/src/main/res/drawable/img_manual_dashboard.jpg) | ![Escudos y Configuración](app/src/main/res/drawable/img_manual_shields.jpg) |
 
-1. **Instalar la app**: Instala el paquete de aplicación oficial distribuido por **INSE EIRL desarrollos**. Si el sistema Android solicita autorización, activa *"Instalar apps desconocidas"* únicamente para el instalador o gestor de archivos durante dicho proceso.
+1. **Instalar la app**: Instala el paquete de aplicación oficial distribuido por **INSE EIRL**. Si el sistema Android solicita autorización, activa *"Instalar apps desconocidas"* únicamente para el instalador o gestor de archivos durante dicho proceso.
 2. **Primer inicio (sin registros externos ni claves)**: Abre **Mini-SWG**. No necesitas crear cuentas ni configurar servicios externos. Desde el primer momento la app:
    - Sincroniza la lista de amenazas críticas y vulnerabilidades activas **CISA KEV**.
    - Programa una actualización automática cada **6 horas** en segundo plano sin intervención tuya.
@@ -35,14 +35,16 @@
 3. Activa opcionalmente **Listas públicas de llamadas spam (opcional)** y pulsa **Sincronizar** para descargar las bases de spam telefónico **FTC DNC Top 5,000** y **AI-Number-Blocklist**.
 4. Deja activado **Aviso rápido tras llamada para reportar** para denunciar llamadas spam o fraudulentas en 1 solo toque.
 
-### Nivel Avanzado (10 minutos — Persistencia y Filtro DNS Local)
+### Nivel Avanzado (10 minutos — Persistencia Total y Filtro DNS Local)
 1. Activa **Filtro DNS Local (VPN sin servidor)**.
    - Puedes elegir entre **Quad9 (9.9.9.9)** (protección anti-malware extra) o **Cloudflare (1.1.1.1)**.
    - Activa **Bloquear dominios phishing nuevos (Zero-Day DNS)** para detener suplantaciones punycode y TLDs de alto riesgo.
 2. En **Inicio automático y persistencia**:
    - Activa **Reanudar Filtro DNS al reiniciar**.
-   - Entra a **VPN siempre activa (Android 15/16)** → Ajustes de Android → VPN → Mini-SWG → activa **VPN siempre activa**.
-   - Entra a **Batería: Optimizado** y cámbialo a **Sin restricción** (en terminales Xiaomi/MIUI/Samsung habilita también *Inicio automático*).
+   - Entra a **VPN siempre activa (Android 15/16)** → Ajustes de Android → VPN → Mini-SWG → activa **VPN siempre activa**. Esto delega la protección al núcleo del sistema Android para que sea imposible de detener.
+   - Entra a **Batería: Optimizado** y cámbialo a **Sin restricción**.
+   - Entra a **Inicio automático (Xiaomi / Samsung)** para evitar que la capa del fabricante pause los escudos.
+   - **Candado en Multitarea**: En la pantalla de aplicaciones recientes (multitarea de tu móvil), mantén pulsada Mini-SWG y activa el Candado 🔒 para evitar que el limpiador de memoria la cierre al deslizar. Los servicios cuentan con autoreanimación automática permanente.
 
 ---
 
@@ -116,4 +118,4 @@ Mini-SWG garantiza la máxima privacidad personal:
 
 ---
 
-*Mini-SWG © INSE EIRL desarrollos. Todos los derechos reservados.*
+*Mini-SWG © INSE EIRL. Todos los derechos reservados.*

@@ -1,6 +1,6 @@
 # Mini-SWG — Manual de Usuario y Guía de Protección
 
-> **Desarrollado por INSE EIRL desarrollos**  
+> **Desarrollado por INSE EIRL**  
 > Solución autónoma de ciberseguridad en el dispositivo. Protege en tiempo real contra sitios web de phishing, malware, mensajes fraudulentos (SMS/mensajería), llamadas engañosas (vishing, estafas telefónicas) y fugas de datos, sin necesidad de registros externos ni servidores intermediarios que vulneren la privacidad del usuario.
 
 ---
@@ -34,7 +34,7 @@
 
 ## 🚀 Instalación y Primer Arranque
 
-1. **Instalación**: Instala la aplicación oficial distribuida por **INSE EIRL desarrollos**. Si el sistema Android solicita confirmación, autoriza *"Instalar apps desconocidas"* únicamente durante la instalación.
+1. **Instalación**: Instala la aplicación oficial distribuida por **INSE EIRL**. Si el sistema Android solicita confirmación, autoriza *"Instalar apps desconocidas"* únicamente durante la instalación.
 2. **Primer inicio**: Al abrir Mini-SWG por primera vez:
    - Se descargan y aplican automáticamente las listas de amenazas críticas conocidas (**CISA KEV**).
    - Queda programada la actualización silenciosa cada 6 horas.
@@ -62,8 +62,10 @@
    - Mantén marcado **Bloquear dominios phishing nuevos**.
 2. En la sección **Inicio automático y persistencia**:
    - Activa **Reanudar Filtro DNS al reiniciar**.
-   - Entra a **VPN siempre activa** en los ajustes del sistema y actívala para Mini-SWG.
+   - Entra a **VPN siempre activa** en los ajustes del sistema y actívala para Mini-SWG (garantiza protección permanente blindada por el núcleo de Android).
    - Entra a **Batería sin restricción** para que Android no pause la protección en segundo plano.
+   - Entra a **Inicio automático (Xiaomi / Samsung)** para autorizar la autoejecución permanente.
+   - **Candado en Multitarea**: En la vista de aplicaciones recientes de tu móvil, mantén pulsada Mini-SWG y activa el Candado 🔒 para evitar cierres accidentales al limpiar memoria. Todos los servicios cuentan con autoreanimación y vigilancia nativa.
 
 ---
 
@@ -133,5 +135,5 @@ Mini-SWG protege tu información sin invadir tu intimidad:
 
 ## 🏢 Desarrollado por
 
-**INSE EIRL desarrollos**  
+**INSE EIRL**  
 Todos los derechos reservados.

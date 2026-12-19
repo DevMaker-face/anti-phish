@@ -6,6 +6,9 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import androidx.core.content.ContextCompat
 import com.example.data.repository.MiniSwgNetworkClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,12 +24,25 @@ import kotlinx.coroutines.launch
  * (zero extra libraries, zero API keys, zero boot permission needed).
  * Keeps the local offline phishing/malware cache fresh every 6 hours so
  * SafeLinkGuard and Filtro DNS Local stay protected even if the user never opens the app.
+ * Acts as an unkillable OS watchdog to resurrect shields if unexpected termination occurs.
  */
 class ThreatFeedSyncJobService : JobService() {
 
     private val jobScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onStartJob(params: JobParameters?): Boolean {
+        // Autonomous watchdog: ensure DNS VPN shield is resurrected if desired but dropped
+        if (AutonomousThreatCache.isDnsVpnDesired(applicationContext) &&
+            !MiniSwgDnsVpnService.isRunning &&
+            VpnService.prepare(applicationContext) == null
+        ) {
+            runCatching {
+                val startIntent = Intent(applicationContext, MiniSwgDnsVpnService::class.java).apply {
+                    action = MiniSwgDnsVpnService.ACTION_START
+                }
+                ContextCompat.startForegroundService(applicationContext, startIntent)
+            }
+        }
         jobScope.launch {
             var shouldRetry = false
             runCatching {

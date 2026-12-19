@@ -560,24 +560,50 @@ fun AutonomousProtectionCard(
                         }
                     )
 
+                    ShieldRow(
+                        icon = Icons.Outlined.Lock,
+                        iconTint = SwgPrimary,
+                        title = "Inicio automático y multitarea (Xiaomi / Samsung)",
+                        description = "Abre los permisos del fabricante para permitir que Mini-SWG arranque solo y no sea cerrado por optimizadores de memoria.",
+                        enabled = false,
+                        actionLabel = "Ajustar",
+                        testTag = "open_autostart_settings_button",
+                        onAction = {
+                            runCatching {
+                                context.startActivity(
+                                    AutonomousThreatCache.createAutostartSettingsIntent(context)
+                                )
+                            }
+                        }
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = swg.surfaceHover.copy(alpha = 0.7f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Shield,
-                                contentDescription = null,
-                                tint = SwgSuccess,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Shield,
+                                    contentDescription = null,
+                                    tint = SwgSuccess,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Blindaje Anti-Cierre Permanente",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                             Text(
-                                text = "Los escudos de Llamadas, Notificaciones y Enlaces al pulsar persisten automáticamente tras reiniciar gracias a Android.",
+                                text = "Para asegurar que el sistema nunca mate los escudos de seguridad:\n• Candado en multitarea: En la vista de apps recientes, mantén pulsada Mini-SWG y pulsa el Candado 🔒.\n• VPN siempre activa: En Ajustes de Android → VPN, activa \"VPN siempre activa\" para que el kernel de Android la mantenga viva de forma ininterrumpida.\n• Los servicios cuentan con autoreanimación y vigilancia periódica activa.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
