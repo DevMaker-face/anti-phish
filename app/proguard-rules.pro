@@ -1,0 +1,1 @@
+# Mini-SWG ProGuard rules

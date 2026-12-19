@@ -1,0 +1,98 @@
+package com.example.data.autonomous
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import com.example.data.repository.MiniSwgNetworkClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * Battery-friendly periodic background updater using Android's native JobScheduler
+ * (zero extra libraries, zero API keys, zero boot permission needed).
+ * Keeps the local offline phishing/malware cache fresh every 6 hours so
+ * SafeLinkGuard and Filtro DNS Local stay protected even if the user never opens the app.
+ */
+class ThreatFeedSyncJobService : JobService() {
+
+    private val jobScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onStartJob(params: JobParameters?): Boolean {
+        jobScope.launch {
+            var shouldRetry = false
+            runCatching {
+                val merged = LinkedHashMap<String, String>()
+                // Keep existing entries if a single feed is temporarily down
+                merged.putAll(AutonomousThreatCache.getBlocklistSnapshot(applicationContext))
+
+                val feedsToSync = MiniSwgNetworkClient.defaultFeeds
+                    .filter { it.enabled && it.format != "json" }
+
+                val results = coroutineScope {
+                    feedsToSync.map { feed ->
+                        async { runCatching { MiniSwgNetworkClient.syncFeed(feed) }.getOrNull() }
+                    }.awaitAll()
+                }
+                var updatedAny = false
+                results.forEach { res ->
+                    val map = res?.second
+                    if (!map.isNullOrEmpty()) {
+                        merged.putAll(map)
+                        updatedAny = true
+                    }
+                }
+                if (updatedAny) {
+                    AutonomousThreatCache.saveBlocklistDomains(applicationContext, merged)
+                } else {
+                    shouldRetry = true
+                }
+
+                if (AutonomousThreatCache.loadSettings(applicationContext).enablePublicSpamPhoneFeeds) {
+                    val spamResult = runCatching { PublicSpamPhoneFeedClient.fetchAllPublicFeeds() }.getOrNull()
+                    if (spamResult != null && spamResult.numbers.isNotEmpty()) {
+                        AutonomousThreatCache.savePublicSpamNumbers(applicationContext, spamResult.numbers)
+                    }
+                }
+            }.onFailure {
+                shouldRetry = true
+            }
+            jobFinished(params, shouldRetry)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters?): Boolean {
+        return true
+    }
+
+    override fun onDestroy() {
+        jobScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val JOB_ID = 7401
+        private const val SYNC_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
+
+        fun schedulePeriodicSync(context: Context) {
+            val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            if (scheduler.getPendingJob(JOB_ID) != null) return
+            val component = ComponentName(context, ThreatFeedSyncJobService::class.java)
+            val info = JobInfo.Builder(JOB_ID, component)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(SYNC_INTERVAL_MS)
+                .setPersisted(true)
+                .build()
+            runCatching { scheduler.schedule(info) }
+        }
+    }
+}

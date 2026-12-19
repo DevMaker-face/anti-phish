@@ -1,0 +1,724 @@
+package com.example.data.autonomous
+
+import android.Manifest
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.data.engine.SmishingAnalyzer
+import com.example.data.model.FraudNumberReport
+import com.example.data.model.ScamCategory
+import com.example.data.model.ThreatEvent
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class AutonomousSettings(
+    val autoScanNotifications: Boolean = true,
+    val autoScanSms: Boolean = true,
+    val autoScanEmail: Boolean = true,
+    val autoBlockFraudCalls: Boolean = true,
+    val autoSilenceUnverifiedCalls: Boolean = false,
+    val autoOpenSafeLinks: Boolean = true,
+    val stripUrlTrackers: Boolean = true,
+    val useQuad9Dns: Boolean = true,
+    val dnsHeuristicBlocking: Boolean = true,
+    val autoStartOnBoot: Boolean = true,
+    val preferredBrowserPackage: String = "",
+    val enablePublicSpamPhoneFeeds: Boolean = false,
+    val postCallReportNotification: Boolean = true,
+    val minAlertScore: Int = 50,
+    val autoBlockThreshold: Int = 75
+)
+
+data class InstalledBrowser(
+    val packageName: String,
+    val label: String
+)
+
+data class RecentScreenedCall(
+    val phoneNumber: String,
+    val timestampMillis: Long,
+    val stirStatus: String, // AUTHENTICATED, NOT_AUTHENTICATED, UNSUPPORTED
+    val outcome: String // allowed, blocked, warned, silenced
+)
+
+data class CachedFraudNumber(
+    val phoneNumber: String,
+    val categoryLabel: String,
+    val reason: String,
+    val reportCount: Long
+)
+
+data class ShieldStatus(
+    val notificationAccessEnabled: Boolean = false,
+    val callScreeningEnabled: Boolean = false,
+    val browserLinkGuardEnabled: Boolean = false,
+    val dnsVpnActive: Boolean = false,
+    val notificationsPermissionGranted: Boolean = false,
+    val batteryUnrestricted: Boolean = false,
+    val cachedDomainsCount: Int = 0,
+    val cachedFraudNumbersCount: Int = 0,
+    val publicSpamNumbersCount: Int = 0,
+    val publicSpamLastSyncMillis: Long = 0L,
+    val recentCallsCount: Int = 0,
+    val autonomousDetectionsCount: Int = 0,
+    val dnsBlockedCount: Int = 0
+)
+
+/**
+ * Fast, thread-safe on-disk threat cache backed by SharedPreferences.
+ * Enables background OS services (CallScreeningService & NotificationListenerService)
+ * to inspect incoming calls, SMS, emails, and links in milliseconds even offline.
+ */
+object AutonomousThreatCache {
+
+    private const val PREFS_NAME = "miniswg_autonomous_cache"
+    private const val KEY_SETTINGS = "auto_settings_json"
+    private const val KEY_BLOCKLIST = "blocklist_domains_json"
+    private const val KEY_FRAUD_NUMBERS = "fraud_numbers_json"
+    private const val KEY_PUBLIC_SPAM_NUMBERS = "public_spam_numbers_json"
+    private const val KEY_PUBLIC_SPAM_SYNC_MS = "public_spam_last_sync_ms"
+    private const val KEY_RECENT_CALLS = "recent_screened_calls_json"
+    private const val KEY_PENDING_EVENTS = "pending_events_json"
+    private const val KEY_RECENT_HASHES = "recent_notif_hashes_json"
+    private const val KEY_TOTAL_DETECTIONS = "total_auto_detections"
+    private const val KEY_DNS_BLOCKED_COUNT = "dns_blocked_count"
+    private const val KEY_DARK_MODE_MIRROR = "dark_mode_mirror"
+    private const val KEY_DNS_VPN_DESIRED = "dns_vpn_desired"
+
+    private const val MAX_CACHED_DOMAINS = 12_000
+    private const val MAX_PUBLIC_SPAM_NUMBERS = 10_000
+    private const val MAX_RECENT_CALLS = 30
+    private const val MAX_PENDING_EVENTS = 100
+    private const val MAX_RECENT_HASHES = 60
+
+    const val PREFERRED_BROWSER_ASK = "__ASK__"
+
+    @Volatile
+    private var domainMemoryCache: Map<String, String>? = null
+
+    @Volatile
+    private var fraudMemoryCache: Map<String, CachedFraudNumber>? = null
+
+    @Volatile
+    private var publicSpamMemoryCache: Map<String, CachedFraudNumber>? = null
+
+    private val lock = Any()
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadSettings(context: Context): AutonomousSettings {
+        val raw = prefs(context).getString(KEY_SETTINGS, null) ?: return AutonomousSettings()
+        return runCatching {
+            val j = JSONObject(raw)
+            AutonomousSettings(
+                autoScanNotifications = j.optBoolean("autoScanNotifications", true),
+                autoScanSms = j.optBoolean("autoScanSms", true),
+                autoScanEmail = j.optBoolean("autoScanEmail", true),
+                autoBlockFraudCalls = j.optBoolean("autoBlockFraudCalls", true),
+                autoSilenceUnverifiedCalls = j.optBoolean("autoSilenceUnverifiedCalls", false),
+                autoOpenSafeLinks = j.optBoolean("autoOpenSafeLinks", true),
+                stripUrlTrackers = j.optBoolean("stripUrlTrackers", true),
+                useQuad9Dns = j.optBoolean("useQuad9Dns", true),
+                dnsHeuristicBlocking = j.optBoolean("dnsHeuristicBlocking", true),
+                autoStartOnBoot = j.optBoolean("autoStartOnBoot", true),
+                preferredBrowserPackage = j.optString("preferredBrowserPackage", ""),
+                enablePublicSpamPhoneFeeds = j.optBoolean("enablePublicSpamPhoneFeeds", false),
+                postCallReportNotification = j.optBoolean("postCallReportNotification", true),
+                minAlertScore = j.optInt("minAlertScore", 50).coerceIn(20, 95),
+                autoBlockThreshold = j.optInt("autoBlockThreshold", 75).coerceIn(40, 100)
+            )
+        }.getOrDefault(AutonomousSettings())
+    }
+
+    fun saveSettings(context: Context, settings: AutonomousSettings) {
+        val j = JSONObject().apply {
+            put("autoScanNotifications", settings.autoScanNotifications)
+            put("autoScanSms", settings.autoScanSms)
+            put("autoScanEmail", settings.autoScanEmail)
+            put("autoBlockFraudCalls", settings.autoBlockFraudCalls)
+            put("autoSilenceUnverifiedCalls", settings.autoSilenceUnverifiedCalls)
+            put("autoOpenSafeLinks", settings.autoOpenSafeLinks)
+            put("stripUrlTrackers", settings.stripUrlTrackers)
+            put("useQuad9Dns", settings.useQuad9Dns)
+            put("dnsHeuristicBlocking", settings.dnsHeuristicBlocking)
+            put("autoStartOnBoot", settings.autoStartOnBoot)
+            put("preferredBrowserPackage", settings.preferredBrowserPackage)
+            put("enablePublicSpamPhoneFeeds", settings.enablePublicSpamPhoneFeeds)
+            put("postCallReportNotification", settings.postCallReportNotification)
+            put("minAlertScore", settings.minAlertScore.coerceIn(20, 95))
+            put("autoBlockThreshold", settings.autoBlockThreshold.coerceIn(40, 100))
+        }
+        prefs(context).edit().putString(KEY_SETTINGS, j.toString()).apply()
+    }
+
+    fun setDnsVpnDesired(context: Context, desired: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DNS_VPN_DESIRED, desired).apply()
+    }
+
+    fun isDnsVpnDesired(context: Context): Boolean {
+        return prefs(context).getBoolean(KEY_DNS_VPN_DESIRED, false)
+    }
+
+    fun setDarkModeMirror(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DARK_MODE_MIRROR, enabled).apply()
+    }
+
+    fun isDarkModeMirrored(context: Context): Boolean {
+        return prefs(context).getBoolean(KEY_DARK_MODE_MIRROR, false)
+    }
+
+    fun incrementDnsBlocked(context: Context) {
+        val p = prefs(context)
+        p.edit().putInt(KEY_DNS_BLOCKED_COUNT, p.getInt(KEY_DNS_BLOCKED_COUNT, 0) + 1).apply()
+    }
+
+    /**
+     * Conservative zero-day phishing domain check suitable for DNS blocking (minimizes false positives).
+     * Blocks only clear combinations: IDN punycode brand spoofing or high-risk TLDs impersonating major brands.
+     */
+    fun checkZeroDayPhishingDomain(domainRaw: String): String? {
+        val domain = domainRaw.trim().lowercase().trimEnd('.')
+        if (domain.isBlank() || !domain.contains('.')) return null
+
+        val safeRoots = mapOf(
+            "paypal" to setOf("paypal.com", "paypalobjects.com", "paypal.es", "paypal.com.mx"),
+            "google" to setOf(
+                "google.com", "googleapis.com", "googleusercontent.com", "gstatic.com", "gmail.com",
+                "google.es", "google.com.mx", "google.com.ar", "google.com.co", "google.cl",
+                "google.com.pe", "google.co.uk", "google.de", "google.fr", "google.it", "google.pt",
+                "google.com.br", "google.ca", "withgoogle.com", "google-analytics.com",
+                "googletagmanager.com", "googlesyndication.com", "googleadservices.com"
+            ),
+            "youtube" to setOf(
+                "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com",
+                "youtube-nocookie.com", "ggpht.com", "youtubekids.com"
+            ),
+            "microsoft" to setOf(
+                "microsoft.com", "microsoftonline.com", "msftauth.net", "msauth.net",
+                "office.com", "office365.com", "outlook.com", "live.com", "live.net",
+                "azure.com", "windows.com", "windowsupdate.com", "bing.com", "msn.com", "skype.com"
+            ),
+            "apple" to setOf("apple.com", "icloud.com", "mzstatic.com", "apple-dns.net", "aaplimg.com"),
+            "amazon" to setOf(
+                "amazon.com", "amazon.es", "amazon.com.mx", "amazon.com.br", "amazon.com.ar",
+                "amazon.com.co", "amazon.cl", "amazon.co.uk", "amazon.de", "amazon.fr",
+                "amazon.it", "amazon.ca", "amazon.co.jp", "amazonaws.com", "amzn.to",
+                "media-amazon.com", "ssl-images-amazon.com"
+            ),
+            "netflix" to setOf("netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net", "nflxext.com"),
+            "whatsapp" to setOf("whatsapp.com", "whatsapp.net"),
+            "bbva" to setOf("bbva.com", "bbva.es", "bbva.mx", "bbva.pe", "bbva.com.co", "bbva.com.ar"),
+            "santander" to setOf(
+                "santander.com", "bancosantander.es", "santander.com.mx",
+                "santander.cl", "santander.com.ar", "santander.com.br", "santander.co.uk"
+            ),
+            "correos" to setOf("correos.es", "correos.com"),
+            "mercadopago" to setOf(
+                "mercadopago.com", "mercadopago.com.mx", "mercadopago.com.ar",
+                "mercadopago.cl", "mercadopago.com.co", "mercadopago.com.pe", "mercadopago.com.br"
+            )
+        )
+        val highRiskTlds = setOf(
+            ".xyz", ".top", ".tk", ".ml", ".ga", ".cf", ".gq", ".click", ".zip", ".mov", ".icu", ".buzz", ".loan"
+        )
+        val lureWords = listOf("login", "signin", "verify", "secure", "account", "wallet", "update", "soporte", "seguridad", "banco", "pago")
+
+        val isPunycode = domain.contains("xn--")
+        val hasRiskyTld = highRiskTlds.any { domain.endsWith(it) }
+
+        for ((brand, legitimateSet) in safeRoots) {
+            if (!domain.contains(brand)) continue
+            val isGoogleCcTld = brand == "google" && !hasRiskyTld &&
+                Regex("(^|\\.)google\\.(com?\\.[a-z]{2}|[a-z]{2})$").containsMatchIn(domain)
+            val isLegit = legitimateSet.any { domain == it || domain.endsWith(".$it") } || isGoogleCcTld
+            if (isLegit) return null
+            if (isPunycode) return "Suplantación punycode de $brand"
+            if (hasRiskyTld) return "TLD de alto riesgo suplantando $brand"
+            // Only flag lure words when paired with hyphenation or suspicious subdomain brand spoofing
+            val labels = domain.split('.')
+            val brandNotInRegistrable = labels.size >= 3 && !labels.takeLast(2).joinToString(".").contains(brand)
+            if ((domain.contains('-') || brandNotInRegistrable) && lureWords.any { domain.contains(it) }) {
+                return "Posible phishing de $brand"
+            }
+        }
+        return null
+    }
+
+    fun saveBlocklistDomains(context: Context, map: Map<String, String>) {
+        if (map.isEmpty()) return
+        val capped = LinkedHashMap<String, String>()
+        var count = 0
+        for ((domain, source) in map) {
+            val clean = domain.trim().lowercase()
+            if (clean.isEmpty()) continue
+            capped[clean] = source
+            count++
+            if (count >= MAX_CACHED_DOMAINS) break
+        }
+        synchronized(lock) {
+            domainMemoryCache = capped
+        }
+        val j = JSONObject()
+        for ((domain, source) in capped) {
+            j.put(domain, source)
+        }
+        prefs(context).edit().putString(KEY_BLOCKLIST, j.toString()).apply()
+    }
+
+    fun getBlocklistSnapshot(context: Context): Map<String, String> {
+        domainMemoryCache?.let { return it }
+        synchronized(lock) {
+            domainMemoryCache?.let { return it }
+            val raw = prefs(context).getString(KEY_BLOCKLIST, null) ?: return emptyMap()
+            val map = HashMap<String, String>()
+            runCatching {
+                val j = JSONObject(raw)
+                val keys = j.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = j.optString(k, "feed")
+                }
+            }
+            domainMemoryCache = map
+            return map
+        }
+    }
+
+    fun findBlockedDomainSource(context: Context, domainRaw: String): String? {
+        val domain = domainRaw.trim().lowercase().trimEnd('.')
+        if (domain.isBlank()) return null
+        val map = getBlocklistSnapshot(context)
+        if (map.isEmpty()) return null
+        map[domain]?.let { return it }
+        val labels = domain.split('.')
+        for (i in 1 until labels.size - 1) {
+            val parent = labels.subList(i, labels.size).joinToString(".")
+            map[parent]?.let { return it }
+        }
+        return null
+    }
+
+    fun saveFraudNumbers(context: Context, reports: List<FraudNumberReport>) {
+        val map = LinkedHashMap<String, CachedFraudNumber>()
+        val arr = JSONArray()
+        for (r in reports) {
+            val e164 = SmishingAnalyzer.normalizeToE164(r.phoneNumber)
+            if (e164.isBlank()) continue
+            val catLabel = enumValues<ScamCategory>()
+                .firstOrNull { it.name == r.scamCategory }?.label ?: "Fraude reportado"
+            val entry = CachedFraudNumber(
+                phoneNumber = e164,
+                categoryLabel = catLabel,
+                reason = r.reason.take(120),
+                reportCount = r.reportCount
+            )
+            val existing = map[e164]
+            if (existing == null || entry.reportCount > existing.reportCount) {
+                map[e164] = entry
+            }
+        }
+        for (entry in map.values) {
+            arr.put(JSONObject().apply {
+                put("p", entry.phoneNumber)
+                put("c", entry.categoryLabel)
+                put("r", entry.reason)
+                put("n", entry.reportCount)
+            })
+        }
+        synchronized(lock) {
+            fraudMemoryCache = map
+        }
+        prefs(context).edit().putString(KEY_FRAUD_NUMBERS, arr.toString()).apply()
+    }
+
+    fun getFraudNumbersSnapshot(context: Context): Map<String, CachedFraudNumber> {
+        fraudMemoryCache?.let { return it }
+        synchronized(lock) {
+            fraudMemoryCache?.let { return it }
+            val raw = prefs(context).getString(KEY_FRAUD_NUMBERS, null) ?: return emptyMap()
+            val map = HashMap<String, CachedFraudNumber>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val phone = o.optString("p")
+                    if (phone.isBlank()) continue
+                    map[phone] = CachedFraudNumber(
+                        phoneNumber = phone,
+                        categoryLabel = o.optString("c", "Fraude reportado"),
+                        reason = o.optString("r", ""),
+                        reportCount = o.optLong("n", 1L)
+                    )
+                }
+            }
+            fraudMemoryCache = map
+            return map
+        }
+    }
+
+    fun savePublicSpamNumbers(context: Context, numbers: Map<String, CachedFraudNumber>) {
+        if (numbers.isEmpty()) return
+        val capped = LinkedHashMap<String, CachedFraudNumber>()
+        val arr = JSONArray()
+        var count = 0
+        for ((e164, entry) in numbers) {
+            if (e164.isBlank()) continue
+            capped[e164] = entry
+            arr.put(JSONObject().apply {
+                put("p", entry.phoneNumber)
+                put("c", entry.categoryLabel)
+                put("r", entry.reason)
+                put("n", entry.reportCount)
+            })
+            count++
+            if (count >= MAX_PUBLIC_SPAM_NUMBERS) break
+        }
+        synchronized(lock) {
+            publicSpamMemoryCache = capped
+        }
+        prefs(context).edit()
+            .putString(KEY_PUBLIC_SPAM_NUMBERS, arr.toString())
+            .putLong(KEY_PUBLIC_SPAM_SYNC_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun getPublicSpamNumbersSnapshot(context: Context): Map<String, CachedFraudNumber> {
+        publicSpamMemoryCache?.let { return it }
+        synchronized(lock) {
+            publicSpamMemoryCache?.let { return it }
+            val raw = prefs(context).getString(KEY_PUBLIC_SPAM_NUMBERS, null) ?: return emptyMap()
+            val map = HashMap<String, CachedFraudNumber>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val phone = o.optString("p")
+                    if (phone.isBlank()) continue
+                    map[phone] = CachedFraudNumber(
+                        phoneNumber = phone,
+                        categoryLabel = o.optString("c", "Spam público"),
+                        reason = o.optString("r", ""),
+                        reportCount = o.optLong("n", 1L)
+                    )
+                }
+            }
+            publicSpamMemoryCache = map
+            return map
+        }
+    }
+
+    fun clearPublicSpamNumbers(context: Context) {
+        synchronized(lock) {
+            publicSpamMemoryCache = emptyMap()
+        }
+        prefs(context).edit()
+            .remove(KEY_PUBLIC_SPAM_NUMBERS)
+            .remove(KEY_PUBLIC_SPAM_SYNC_MS)
+            .apply()
+    }
+
+    fun recordRecentScreenedCall(context: Context, call: RecentScreenedCall) {
+        if (call.phoneNumber.isBlank()) return
+        synchronized(lock) {
+            val p = prefs(context)
+            val existing = getRecentScreenedCalls(context)
+                .filterNot {
+                    it.phoneNumber == call.phoneNumber &&
+                        kotlin.math.abs(it.timestampMillis - call.timestampMillis) < 10_000L
+                }
+            val updated = (listOf(call) + existing).take(MAX_RECENT_CALLS)
+            val arr = JSONArray()
+            updated.forEach { c ->
+                arr.put(JSONObject().apply {
+                    put("p", c.phoneNumber)
+                    put("t", c.timestampMillis)
+                    put("s", c.stirStatus)
+                    put("o", c.outcome)
+                })
+            }
+            p.edit().putString(KEY_RECENT_CALLS, arr.toString()).apply()
+        }
+    }
+
+    fun getRecentScreenedCalls(context: Context): List<RecentScreenedCall> {
+        val raw = prefs(context).getString(KEY_RECENT_CALLS, null) ?: return emptyList()
+        val list = mutableListOf<RecentScreenedCall>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val phone = o.optString("p")
+                if (phone.isBlank()) continue
+                list.add(
+                    RecentScreenedCall(
+                        phoneNumber = phone,
+                        timestampMillis = o.optLong("t", 0L),
+                        stirStatus = o.optString("s", "UNSUPPORTED"),
+                        outcome = o.optString("o", "allowed")
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun clearRecentScreenedCalls(context: Context) {
+        prefs(context).edit().remove(KEY_RECENT_CALLS).apply()
+    }
+
+    fun findFraudNumber(context: Context, rawPhone: String): CachedFraudNumber? {
+        val e164 = SmishingAnalyzer.normalizeToE164(rawPhone)
+        if (e164.isBlank()) return null
+        val communityMatch = lookupPhoneInMap(getFraudNumbersSnapshot(context), e164, rawPhone)
+        if (communityMatch != null) return communityMatch
+        // Optional public spam/robocall feeds (FTC DNC Top 5,000 + AI-Number-Blocklist)
+        if (loadSettings(context).enablePublicSpamPhoneFeeds) {
+            return lookupPhoneInMap(getPublicSpamNumbersSnapshot(context), e164, rawPhone)
+        }
+        return null
+    }
+
+    private fun lookupPhoneInMap(
+        map: Map<String, CachedFraudNumber>,
+        e164: String,
+        rawPhone: String
+    ): CachedFraudNumber? {
+        if (map.isEmpty()) return null
+        map[e164]?.let { return it }
+        val digits = rawPhone.filter { it.isDigit() }
+        if (digits.length >= 9) {
+            val tail = digits.takeLast(9)
+            return map.values.firstOrNull { it.phoneNumber.filter { c -> c.isDigit() }.endsWith(tail) }
+        }
+        return null
+    }
+
+    fun markHashIfNew(context: Context, hash: String): Boolean {
+        synchronized(lock) {
+            val p = prefs(context)
+            val arr = runCatching { JSONArray(p.getString(KEY_RECENT_HASHES, "[]")) }
+                .getOrDefault(JSONArray())
+            val list = ArrayList<String>(arr.length() + 1)
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i)
+                if (item == hash) return false
+                if (item.isNotBlank()) list.add(item)
+            }
+            list.add(hash)
+            val trimmed = list.takeLast(MAX_RECENT_HASHES)
+            val out = JSONArray()
+            trimmed.forEach { out.put(it) }
+            p.edit().putString(KEY_RECENT_HASHES, out.toString()).apply()
+            return true
+        }
+    }
+
+    fun enqueueEvent(context: Context, event: ThreatEvent) {
+        synchronized(lock) {
+            val p = prefs(context)
+            val arr = runCatching { JSONArray(p.getString(KEY_PENDING_EVENTS, "[]")) }
+                .getOrDefault(JSONArray())
+            val updated = JSONArray()
+            updated.put(JSONObject().apply {
+                put("id", event.id)
+                put("ts", event.timestampMillis)
+                put("target", event.target)
+                put("type", event.threatType)
+                put("severity", event.severity)
+                put("action", event.action)
+                put("score", event.score)
+                put("source", event.source)
+                put("reason", event.reason)
+            })
+            val limit = minOf(arr.length(), MAX_PENDING_EVENTS - 1)
+            for (i in 0 until limit) {
+                arr.optJSONObject(i)?.let { updated.put(it) }
+            }
+            val totalDetections = p.getInt(KEY_TOTAL_DETECTIONS, 0) + 1
+            p.edit()
+                .putString(KEY_PENDING_EVENTS, updated.toString())
+                .putInt(KEY_TOTAL_DETECTIONS, totalDetections)
+                .apply()
+        }
+    }
+
+    fun drainPendingEvents(context: Context): List<ThreatEvent> {
+        synchronized(lock) {
+            val p = prefs(context)
+            val raw = p.getString(KEY_PENDING_EVENTS, null) ?: return emptyList()
+            val list = mutableListOf<ThreatEvent>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    list.add(
+                        ThreatEvent(
+                            id = o.optString("id"),
+                            timestampMillis = o.optLong("ts", System.currentTimeMillis()),
+                            target = o.optString("target"),
+                            threatType = o.optString("type"),
+                            severity = o.optString("severity", "medium"),
+                            action = o.optString("action", "warned"),
+                            score = o.optDouble("score", 0.0),
+                            source = o.optString("source", "Protección Autónoma"),
+                            reason = o.optString("reason", "")
+                        )
+                    )
+                }
+            }
+            if (list.isNotEmpty()) {
+                p.edit().remove(KEY_PENDING_EVENTS).apply()
+            }
+            return list
+        }
+    }
+
+    fun getShieldStatus(context: Context): ShieldStatus {
+        val p = prefs(context)
+        return ShieldStatus(
+            notificationAccessEnabled = isNotificationAccessEnabled(context),
+            callScreeningEnabled = isCallScreeningRoleHeld(context),
+            browserLinkGuardEnabled = isBrowserRoleHeld(context),
+            dnsVpnActive = MiniSwgDnsVpnService.isRunning,
+            notificationsPermissionGranted = areNotificationsAllowed(context),
+            batteryUnrestricted = isIgnoringBatteryOptimizations(context),
+            cachedDomainsCount = getBlocklistSnapshot(context).size,
+            cachedFraudNumbersCount = getFraudNumbersSnapshot(context).size,
+            publicSpamNumbersCount = getPublicSpamNumbersSnapshot(context).size,
+            publicSpamLastSyncMillis = p.getLong(KEY_PUBLIC_SPAM_SYNC_MS, 0L),
+            recentCallsCount = getRecentScreenedCalls(context).size,
+            autonomousDetectionsCount = p.getInt(KEY_TOTAL_DETECTIONS, 0),
+            dnsBlockedCount = p.getInt(KEY_DNS_BLOCKED_COUNT, 0)
+        )
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(android.os.PowerManager::class.java) ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun createVpnSettingsIntent(): Intent {
+        return Intent(Settings.ACTION_VPN_SETTINGS)
+    }
+
+    fun createBatteryOptimizationSettingsIntent(): Intent {
+        return Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    }
+
+    fun isBrowserRoleHeld(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java) ?: return false
+            roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER) &&
+                roleManager.isRoleHeld(RoleManager.ROLE_BROWSER)
+        } else {
+            val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+            val resolved = context.packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved?.activityInfo?.packageName == context.packageName
+        }
+    }
+
+    fun createBrowserRoleRequestIntent(context: Context): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                return roleManager.createRequestRoleIntent(RoleManager.ROLE_BROWSER)
+            }
+        }
+        return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+    }
+
+    /**
+     * Dynamically discovers all installed browsers (including OEM browsers such as Mi Browser,
+     * Samsung Internet, Huawei Browser, etc.) using the narrow https ACTION_VIEW <queries> entry
+     * in AndroidManifest.xml — zero QUERY_ALL_PACKAGES permission required.
+     */
+    fun queryInstalledBrowsers(context: Context): List<InstalledBrowser> {
+        val pm = context.packageManager
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        val matches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                probe,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+        }
+        val seen = LinkedHashMap<String, InstalledBrowser>()
+        for (info in matches) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            if (pkg == context.packageName || pkg in seen) continue
+            val label = runCatching { info.loadLabel(pm).toString().trim() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: pkg
+            seen[pkg] = InstalledBrowser(packageName = pkg, label = label)
+        }
+        return seen.values.sortedBy { it.label.lowercase() }
+    }
+
+    fun getPreferredBrowserLabel(context: Context, preferredPkg: String): String {
+        return when (preferredPkg) {
+            PREFERRED_BROWSER_ASK -> "Preguntar siempre"
+            "" -> "Automático"
+            else -> queryInstalledBrowsers(context)
+                .firstOrNull { it.packageName == preferredPkg }
+                ?.label ?: "Automático"
+        }
+    }
+
+    fun isNotificationAccessEnabled(context: Context): Boolean {
+        val flat = Settings.Secure.getString(
+            context.contentResolver,
+            "enabled_notification_listeners"
+        ) ?: return false
+        val expected = ComponentName(context, MiniSwgNotificationListener::class.java).flattenToString()
+        val expectedShort = ComponentName(context, MiniSwgNotificationListener::class.java).flattenToShortString()
+        return flat.split(':').any { it == expected || it == expectedShort }
+    }
+
+    fun isCallScreeningRoleHeld(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return false
+        return roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
+            roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+    }
+
+    fun areNotificationsAllowed(context: Context): Boolean {
+        val permOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return permOk && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun createCallScreeningRequestIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return null
+        if (!roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) return null
+        return roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+    }
+
+    fun createNotificationAccessIntent(): Intent {
+        return Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+    }
+
+    fun createAppNotificationSettingsIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+    }
+}

@@ -1,0 +1,169 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidPhoneE164(phone) {
+      return phone is string && phone.size() >= 8 && phone.size() <= 16 && phone.matches('^\\+[1-9][0-9]{6,14}$');
+    }
+
+    function isValidFraudNumber(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.visibility == 'COMMUNITY' &&
+        isValidPhoneE164(data.phoneNumber) &&
+        data.channelType in ['VOICE', 'SMS', 'MMS', 'RCS'] &&
+        data.threatVector in ['VISHING', 'SMISHING', 'ROBOCALL', 'SPAM_TEXT'] &&
+        data.scamCategory in [
+          'GOVERNMENT_IMPOSTOR',
+          'FINANCIAL_BANKING',
+          'TECH_SUPPORT',
+          'PACKAGE_DELIVERY',
+          'LOAN_DEBT_RELIEF',
+          'SWEEPSTAKES_PRIZE',
+          'HEALTHCARE_INSURANCE',
+          'OTP_THEFT',
+          'OTHER'
+        ] &&
+        data.stirShakenStatus in ['AUTHENTICATED', 'NOT_AUTHENTICATED', 'UNSUPPORTED'] &&
+        data.attestationLevel in ['A', 'B', 'C', 'NONE'] &&
+        data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 600 &&
+        data.userActionTaken in [
+          'DISCONNECTED_IMMEDIATELY',
+          'INTERACTED_WITH_BOT',
+          'CREDENTIALS_COMPROMISED',
+          'FINANCIAL_LOSS',
+          'BLOCKED_LOCALLY'
+        ] &&
+        data.reportCount is int && data.reportCount >= 1 && data.reportCount <= 1000000 &&
+        (!('countryCode' in data) || data.countryCode == null || (data.countryCode is string && data.countryCode.size() == 2 && data.countryCode.matches('^[A-Z]{2}$'))) &&
+        (!('landingUrlDomain' in data) || data.landingUrlDomain == null || (data.landingUrlDomain is string && data.landingUrlDomain.size() <= 253)) &&
+        (!('messageBodyHash' in data) || data.messageBodyHash == null || (data.messageBodyHash is string && data.messageBodyHash.size() == 64 && data.messageBodyHash.matches('^[a-fA-F0-9]{64}$')));
+    }
+
+    match /fraudNumbers/{reportId} {
+      allow get: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    (existing().visibility == 'COMMUNITY' || existing().userId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (resource.data.visibility == 'COMMUNITY' || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().visibility == 'COMMUNITY' &&
+                       incoming().reportCount == 1 &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'visibility',
+                         'phoneNumber',
+                         'channelType',
+                         'threatVector',
+                         'scamCategory',
+                         'stirShakenStatus',
+                         'attestationLevel',
+                         'reason',
+                         'userActionTaken',
+                         'reportCount',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'visibility',
+                         'phoneNumber',
+                         'countryCode',
+                         'channelType',
+                         'threatVector',
+                         'scamCategory',
+                         'stirShakenStatus',
+                         'attestationLevel',
+                         'reason',
+                         'userActionTaken',
+                         'landingUrlDomain',
+                         'messageBodyHash',
+                         'reportCount',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidFraudNumber(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidFraudNumber(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().phoneNumber == existing().phoneNumber &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Tier 1: Owner updates report metadata
+                         (
+                           existing().userId == request.auth.uid &&
+                           incoming().reportCount == existing().reportCount &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'countryCode',
+                             'channelType',
+                             'threatVector',
+                             'scamCategory',
+                             'stirShakenStatus',
+                             'attestationLevel',
+                             'reason',
+                             'userActionTaken',
+                             'landingUrlDomain',
+                             'messageBodyHash',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         // Tier 2: Other authenticated user atomically confirms report (+1)
+                         (
+                           existing().userId != request.auth.uid &&
+                           incoming().reportCount == existing().reportCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'updatedAt']) &&
+                           !exists(/databases/$(database)/documents/users/$(request.auth.uid)/confirmations/$(reportId)) &&
+                           existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/confirmations/$(reportId))
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       existing().userId == request.auth.uid;
+    }
+
+    match /users/{userId}/confirmations/{reportId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get, delete: if isSignedIn() && request.auth.uid == userId && isValidId(reportId);
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(reportId) &&
+                       incoming().keys().hasAll(['reportId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reportId', 'createdAt']) &&
+                       incoming().reportId == reportId &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       exists(/databases/$(database)/documents/fraudNumbers/$(reportId));
+    }
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "FraudNumberReport": {
+      "title": "FraudNumberReport",
+      "description": "Shared community report of a fraudulent phone number following E.164 and telecom anti-fraud reporting standards.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who submitted the report."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["COMMUNITY"],
+          "description": "Visibility scope of the shared threat intelligence record."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Normalized E.164 phone number (e.g. +34912345678)."
+        },
+        "countryCode": {
+          "type": "string",
+          "description": "Optional ISO 3166-1 alpha-2 country code."
+        },
+        "channelType": {
+          "type": "string",
+          "enum": ["VOICE", "SMS", "MMS", "RCS"],
+          "description": "Communication channel used by the attacker."
+        },
+        "threatVector": {
+          "type": "string",
+          "enum": ["VISHING", "SMISHING", "ROBOCALL", "SPAM_TEXT"],
+          "description": "Social engineering attack vector."
+        },
+        "scamCategory": {
+          "type": "string",
+          "enum": [
+            "GOVERNMENT_IMPOSTOR",
+            "FINANCIAL_BANKING",
+            "TECH_SUPPORT",
+            "PACKAGE_DELIVERY",
+            "LOAN_DEBT_RELIEF",
+            "SWEEPSTAKES_PRIZE",
+            "HEALTHCARE_INSURANCE",
+            "OTP_THEFT",
+            "OTHER"
+          ],
+          "description": "Standardized fraud category."
+        },
+        "stirShakenStatus": {
+          "type": "string",
+          "enum": ["AUTHENTICATED", "NOT_AUTHENTICATED", "UNSUPPORTED"],
+          "description": "STIR/SHAKEN caller identity authentication status."
+        },
+        "attestationLevel": {
+          "type": "string",
+          "enum": ["A", "B", "C", "NONE"],
+          "description": "STIR/SHAKEN attestation level."
+        },
+        "reason": {
+          "type": "string",
+          "description": "User-provided explanation of the fraud attempt."
+        },
+        "userActionTaken": {
+          "type": "string",
+          "enum": [
+            "DISCONNECTED_IMMEDIATELY",
+            "INTERACTED_WITH_BOT",
+            "CREDENTIALS_COMPROMISED",
+            "FINANCIAL_LOSS",
+            "BLOCKED_LOCALLY"
+          ],
+          "description": "Action taken by the recipient after receiving the call or message."
+        },
+        "landingUrlDomain": {
+          "type": "string",
+          "description": "Optional malicious domain extracted from SMS or call lure."
+        },
+        "messageBodyHash": {
+          "type": "string",
+          "description": "Optional SHA-256 hex digest of the SMS body for privacy-preserving correlation."
+        },
+        "reportCount": {
+          "type": "integer",
+          "description": "Total community confirmations for this report."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp; clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp; clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "visibility",
+        "phoneNumber",
+        "channelType",
+        "threatVector",
+        "scamCategory",
+        "stirShakenStatus",
+        "attestationLevel",
+        "reason",
+        "userActionTaken",
+        "reportCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FraudConfirmation": {
+      "title": "FraudConfirmation",
+      "description": "Tracks which community fraud reports a user has confirmed to prevent duplicate increments.",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "description": "Document ID of the confirmed fraudNumbers report."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of confirmation; clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["reportId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/fraudNumbers/{reportId}": {
+      "schema": { "$ref": "#/entities/FraudNumberReport" },
+      "description": "Shared community database of reported fraudulent phone numbers."
+    },
+    "/users/{userId}/confirmations/{reportId}": {
+      "schema": { "$ref": "#/entities/FraudConfirmation" },
+      "description": "Per-user confirmations linked atomically to fraudNumbers reportCount increments."
+    }
+  }
+}

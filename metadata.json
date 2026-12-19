@@ -1,0 +1,6 @@
+{
+  "name": "Mini-SWG",
+  "description": "Personal Secure Web Gateway management console with DNS anti-phishing reputation analysis, OPA policy engine, DLP scanner, threat feeds, and alert management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
