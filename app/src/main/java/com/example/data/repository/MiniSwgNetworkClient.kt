@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import com.example.data.engine.ReputationEngine
+import com.example.data.engine.TrustedDomains
 import com.example.data.model.ThreatFeed
 import com.example.data.model.ZeroDayCve
 import kotlinx.coroutines.Dispatchers
@@ -14,8 +15,9 @@ import java.net.URL
 /**
  * Fetches live 100% public, zero-API-key threat intelligence directly on-device:
  * - CISA Known Exploited Vulnerabilities (KEV) JSON catalog (zero-days & CVEs)
- * - OpenPhish, Phishing Army, Phishing.Database (phishing domains & URLs)
- * - URLhaus public text feed, Feodo Tracker, SSLBL, Blocklist.de (malware, botnets, attacking IPs)
+ * - OpenPhish, Phishing Army, Phishing.Database (phish.co.za), CERT Polska (phishing & banking scams)
+ * - URLhaus active online mirror (malware-filter), HaGeZi TIF & Fake/Scam, The Block List Project (scam/fraud/phishing/ransomware), Spam404
+ * - Feodo Tracker, SSLBL, Blocklist.de (botnets, C2, attacking IPs)
  *
  * No API keys or user registration are required anywhere in the threat intelligence layer.
  */
@@ -23,6 +25,43 @@ object MiniSwgNetworkClient {
 
     const val CISA_KEV_URL =
         "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+
+    private const val MAX_ENTRIES_PER_FEED = 2_500
+    private val HOST_PLACEHOLDERS = setOf(
+        "localhost",
+        "localhost.localdomain",
+        "local",
+        "broadcasthost",
+        "ip6-localhost",
+        "ip6-loopback",
+        "0.0.0.0",
+        "127.0.0.1",
+        "::1"
+    )
+    private val URL_OR_DOMAIN_ONLY_FEEDS = setOf(
+        "openphish",
+        "urlhaus_public"
+    )
+
+    val fallbackUrls: Map<String, List<String>> = mapOf(
+        "phishing_database" to listOf(
+            "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt"
+        ),
+        "urlhaus_public" to listOf(
+            "https://curbengh.github.io/malware-filter/urlhaus-filter-domains-online.txt",
+            "https://urlhaus-filter.pages.dev/urlhaus-filter-domains-online.txt",
+            "https://malware-filter.pages.dev/urlhaus-filter-domains-online.txt"
+        ),
+        "cert_pl" to listOf(
+            "https://hole.cert.pl/domains/v2/domains_hosts.txt"
+        ),
+        "hagezi_tif" to listOf(
+            "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/tif.mini.txt"
+        ),
+        "hagezi_fake" to listOf(
+            "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/fake.txt"
+        )
+    )
 
     val defaultFeeds: List<ThreatFeed> = listOf(
         ThreatFeed(
@@ -48,17 +87,73 @@ object MiniSwgNetworkClient {
         ),
         ThreatFeed(
             name = "phishing_database",
-            url = "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+            url = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt",
             format = "txt",
             refreshLabel = "12h",
             tags = listOf("phishing", "comunidad")
         ),
         ThreatFeed(
             name = "urlhaus_public",
-            url = "https://urlhaus.abuse.ch/downloads/text_online/",
+            url = "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-domains-online.txt",
             format = "txt",
             refreshLabel = "1h",
             tags = listOf("malware", "urls")
+        ),
+        ThreatFeed(
+            name = "cert_pl",
+            url = "https://hole.cert.pl/domains/v2/domains.txt",
+            format = "txt",
+            refreshLabel = "6h",
+            tags = listOf("phishing", "estafas", "oficial")
+        ),
+        ThreatFeed(
+            name = "hagezi_tif",
+            url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/tif.mini.txt",
+            format = "txt",
+            refreshLabel = "12h",
+            tags = listOf("malware", "phishing", "c2")
+        ),
+        ThreatFeed(
+            name = "hagezi_fake",
+            url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/fake.txt",
+            format = "txt",
+            refreshLabel = "12h",
+            tags = listOf("estafas", "tiendas-falsas")
+        ),
+        ThreatFeed(
+            name = "blocklist_scam",
+            url = "https://blocklistproject.github.io/Lists/scam.txt",
+            format = "txt",
+            refreshLabel = "12h",
+            tags = listOf("estafas", "dominios")
+        ),
+        ThreatFeed(
+            name = "blocklist_fraud",
+            url = "https://blocklistproject.github.io/Lists/fraud.txt",
+            format = "txt",
+            refreshLabel = "12h",
+            tags = listOf("fraude", "dominios")
+        ),
+        ThreatFeed(
+            name = "blocklist_phishing",
+            url = "https://blocklistproject.github.io/Lists/phishing.txt",
+            format = "txt",
+            refreshLabel = "12h",
+            tags = listOf("phishing", "dominios")
+        ),
+        ThreatFeed(
+            name = "blocklist_ransomware",
+            url = "https://blocklistproject.github.io/Lists/ransomware.txt",
+            format = "txt",
+            refreshLabel = "12h",
+            tags = listOf("ransomware", "malware")
+        ),
+        ThreatFeed(
+            name = "spam404",
+            url = "https://raw.githubusercontent.com/Spam404/lists/master/main-blacklist.txt",
+            format = "txt",
+            refreshLabel = "24h",
+            tags = listOf("estafas", "phishing", "comunidad")
         ),
         ThreatFeed(
             name = "feodo_tracker",
@@ -83,11 +178,49 @@ object MiniSwgNetworkClient {
         )
     )
 
+    internal fun parseFeedLine(rawLine: String, isUrlOnlyFeed: Boolean): String? {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith("!") || line.startsWith("[")) {
+            return null
+        }
+        val noComment = line.substringBefore("#").substringBefore(" !").trim()
+        if (noComment.isEmpty()) return null
+
+        // Handle AdBlock/uBlock basic domain rules ("||bad.com^") without regex/wildcard exceptions
+        val adblockNormalized = if (noComment.startsWith("||") && !noComment.startsWith("@@")) {
+            val inner = noComment.removePrefix("||").substringBefore("^").substringBefore("$").trim()
+            if (inner.contains("*")) return null else inner
+        } else {
+            noComment
+        }
+
+        // Handle hosts-file syntax ("0.0.0.0 bad.com" or "127.0.0.1 bad.com")
+        val tokens = adblockNormalized.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val candidate = when {
+            tokens.size >= 2 && (tokens[0] == "0.0.0.0" || tokens[0] == "127.0.0.1" || tokens[0] == "::1") -> tokens[1]
+            else -> tokens.firstOrNull().orEmpty()
+        }.trim().trimEnd('.')
+
+        if (candidate.isEmpty() || candidate.lowercase() in HOST_PLACEHOLDERS) return null
+
+        val domain = ReputationEngine.extractDomain(candidate)
+        if (domain.isBlank() || domain in HOST_PLACEHOLDERS) return null
+        if (TrustedDomains.isProtectedFromDomainBlocklist(domain)) return null
+        // Never turn IP URLs or shared hosting/shortener paths from URL feeds into whole-domain blocks
+        if (isUrlOnlyFeed && ReputationEngine.isIpAddress(domain)) return null
+        return if (ReputationEngine.isValidDomain(domain) || ReputationEngine.isIpAddress(domain)) {
+            domain
+        } else {
+            null
+        }
+    }
+
     suspend fun fetchCisaKev(limit: Int = 120): Result<List<ZeroDayCve>> = withContext(Dispatchers.IO) {
         runCatching {
             val conn = (URL(CISA_KEV_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "Mini-SWG-Android/1.1")
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mini-SWG-Android/1.2")
                 setRequestProperty("Accept", "application/json")
                 connectTimeout = 9000
                 readTimeout = 14000
@@ -150,51 +283,76 @@ object MiniSwgNetworkClient {
             )
         }
 
-        val indicators = mutableMapOf<String, String>()
-        try {
-            val conn = (URL(feed.url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "Mini-SWG-ThreatSync/1.1")
-                connectTimeout = 8000
-                readTimeout = 12000
+        val candidateUrls = buildList {
+            add(feed.url)
+            fallbackUrls[feed.name]?.forEach { alt ->
+                if (alt != feed.url) add(alt)
             }
-            try {
-                val code = conn.responseCode
-                if (code != 200) {
-                    return@withContext feed.copy(
-                        status = "error",
-                        errorMessage = "Temporalmente no disponible (HTTP $code)"
-                    ) to emptyMap()
+        }
+        val isUrlOnlyFeed = feed.name in URL_OR_DOMAIN_ONLY_FEEDS
+        var lastError: String? = null
+
+        for (candidateUrl in candidateUrls) {
+            val result = fetchPlainFeedFromUrl(candidateUrl, feed.name, isUrlOnlyFeed)
+            result.fold(
+                onSuccess = { indicators ->
+                    if (indicators.isNotEmpty()) {
+                        return@withContext feed.copy(
+                            url = candidateUrl,
+                            lastSyncMillis = System.currentTimeMillis(),
+                            entryCount = indicators.size,
+                            status = "ok",
+                            errorMessage = null
+                        ) to indicators
+                    } else {
+                        lastError = "Respuesta vacía"
+                    }
+                },
+                onFailure = { err ->
+                    lastError = err.message ?: "Error de conexión"
                 }
-                BufferedReader(InputStreamReader(conn.inputStream)).use { reader ->
-                    var lineCount = 0
-                    while (lineCount < 5000) {
-                        val rawLine = reader.readLine() ?: break
-                        val line = rawLine.trim()
-                        if (line.isEmpty() || line.startsWith("#")) continue
-                        val candidate = line.substringBefore("#").substringBefore(" ").trim()
-                        if (candidate.isEmpty()) continue
-                        val domain = ReputationEngine.extractDomain(candidate)
-                        if (ReputationEngine.isValidDomain(domain) || ReputationEngine.isIpAddress(domain)) {
-                            indicators[domain] = feed.name
-                            lineCount++
-                        }
+            )
+        }
+
+        feed.copy(
+            status = "error",
+            errorMessage = lastError ?: "Temporalmente no disponible"
+        ) to emptyMap()
+    }
+
+    private fun fetchPlainFeedFromUrl(
+        urlStr: String,
+        feedName: String,
+        isUrlOnlyFeed: Boolean
+    ): Result<Map<String, String>> = runCatching {
+        val indicators = LinkedHashMap<String, String>()
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mini-SWG-ThreatSync/1.2 (INSE EIRL; Android)")
+            setRequestProperty("Accept", "text/plain, */*")
+            connectTimeout = 8000
+            readTimeout = 14000
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                error("Temporalmente no disponible (HTTP $code)")
+            }
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                var lineCount = 0
+                while (lineCount < MAX_ENTRIES_PER_FEED) {
+                    val rawLine = reader.readLine() ?: break
+                    val domain = parseFeedLine(rawLine, isUrlOnlyFeed) ?: continue
+                    if (domain !in indicators) {
+                        indicators[domain] = feedName
+                        lineCount++
                     }
                 }
-            } finally {
-                conn.disconnect()
             }
-            feed.copy(
-                lastSyncMillis = System.currentTimeMillis(),
-                entryCount = indicators.size,
-                status = "ok",
-                errorMessage = null
-            ) to indicators
-        } catch (e: Exception) {
-            feed.copy(
-                status = "error",
-                errorMessage = e.message ?: "Error de conexión"
-            ) to emptyMap()
+        } finally {
+            conn.disconnect()
         }
+        indicators
     }
 }

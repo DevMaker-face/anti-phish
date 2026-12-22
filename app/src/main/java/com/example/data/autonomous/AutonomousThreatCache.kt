@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.data.engine.SmishingAnalyzer
+import com.example.data.engine.TrustedDomains
 import com.example.data.model.FraudNumberReport
 import com.example.data.model.ScamCategory
 import com.example.data.model.ThreatEvent
@@ -34,7 +35,10 @@ data class AutonomousSettings(
     val postCallReportNotification: Boolean = true,
     val appLanguageTag: String = "",
     val minAlertScore: Int = 50,
-    val autoBlockThreshold: Int = 75
+    val autoBlockThreshold: Int = 75,
+    val autoCheckOtaUpdates: Boolean = true,
+    val otaGithubRepo: String = "",
+    val otaDriveUrl: String = ""
 )
 
 data class InstalledBrowser(
@@ -92,8 +96,12 @@ object AutonomousThreatCache {
     private const val KEY_DNS_BLOCKED_COUNT = "dns_blocked_count"
     private const val KEY_DARK_MODE_MIRROR = "dark_mode_mirror"
     private const val KEY_DNS_VPN_DESIRED = "dns_vpn_desired"
+    private const val KEY_USER_WHITELIST = "user_whitelist_domains_json"
+    private const val KEY_TRUSTED_PHONES = "user_trusted_phones_json"
+    private const val KEY_OTA_LAST_NOTIFIED_KEY = "ota_last_notified_key"
+    private const val KEY_OTA_CACHED_RELEASE = "ota_cached_release_json"
 
-    private const val MAX_CACHED_DOMAINS = 12_000
+    private const val MAX_CACHED_DOMAINS = 25_000
     private const val MAX_PUBLIC_SPAM_NUMBERS = 10_000
     private const val MAX_RECENT_CALLS = 30
     private const val MAX_PENDING_EVENTS = 100
@@ -109,6 +117,12 @@ object AutonomousThreatCache {
 
     @Volatile
     private var publicSpamMemoryCache: Map<String, CachedFraudNumber>? = null
+
+    @Volatile
+    private var userWhitelistMemoryCache: Set<String>? = null
+
+    @Volatile
+    private var trustedPhonesMemoryCache: Set<String>? = null
 
     private val lock = Any()
 
@@ -135,7 +149,10 @@ object AutonomousThreatCache {
                 postCallReportNotification = j.optBoolean("postCallReportNotification", true),
                 appLanguageTag = j.optString("appLanguageTag", ""),
                 minAlertScore = j.optInt("minAlertScore", 50).coerceIn(20, 95),
-                autoBlockThreshold = j.optInt("autoBlockThreshold", 75).coerceIn(40, 100)
+                autoBlockThreshold = j.optInt("autoBlockThreshold", 75).coerceIn(40, 100),
+                autoCheckOtaUpdates = j.optBoolean("autoCheckOtaUpdates", true),
+                otaGithubRepo = j.optString("otaGithubRepo", ""),
+                otaDriveUrl = j.optString("otaDriveUrl", "")
             )
         }.getOrDefault(AutonomousSettings())
     }
@@ -158,8 +175,58 @@ object AutonomousThreatCache {
             put("appLanguageTag", settings.appLanguageTag)
             put("minAlertScore", settings.minAlertScore.coerceIn(20, 95))
             put("autoBlockThreshold", settings.autoBlockThreshold.coerceIn(40, 100))
+            put("autoCheckOtaUpdates", settings.autoCheckOtaUpdates)
+            put("otaGithubRepo", settings.otaGithubRepo.trim())
+            put("otaDriveUrl", settings.otaDriveUrl.trim())
         }
         prefs(context).edit().putString(KEY_SETTINGS, j.toString()).apply()
+    }
+
+    fun getLastNotifiedOtaKey(context: Context): String {
+        return prefs(context).getString(KEY_OTA_LAST_NOTIFIED_KEY, "").orEmpty()
+    }
+
+    fun setLastNotifiedOtaKey(context: Context, versionKey: String) {
+        prefs(context).edit().putString(KEY_OTA_LAST_NOTIFIED_KEY, versionKey).apply()
+    }
+
+    fun saveCachedOtaRelease(context: Context, release: OtaReleaseInfo?) {
+        if (release == null) {
+            prefs(context).edit().remove(KEY_OTA_CACHED_RELEASE).apply()
+            return
+        }
+        val j = JSONObject().apply {
+            put("source", release.source.name)
+            put("versionCode", release.versionCode)
+            put("versionName", release.versionName)
+            put("changelog", release.changelog)
+            put("downloadUrl", release.downloadUrl)
+            put("releasePageUrl", release.releasePageUrl)
+            put("sha256", release.sha256)
+            put("publishedAt", release.publishedAt)
+            put("fileSizeBytes", release.fileSizeBytes)
+        }
+        prefs(context).edit().putString(KEY_OTA_CACHED_RELEASE, j.toString()).apply()
+    }
+
+    fun getCachedOtaRelease(context: Context): OtaReleaseInfo? {
+        val raw = prefs(context).getString(KEY_OTA_CACHED_RELEASE, null) ?: return null
+        return runCatching {
+            val j = JSONObject(raw)
+            val src = runCatching { OtaSourceType.valueOf(j.optString("source")) }
+                .getOrDefault(OtaSourceType.GITHUB)
+            OtaReleaseInfo(
+                source = src,
+                versionCode = j.optInt("versionCode", 0),
+                versionName = j.optString("versionName", ""),
+                changelog = j.optString("changelog", ""),
+                downloadUrl = j.optString("downloadUrl", ""),
+                releasePageUrl = j.optString("releasePageUrl", ""),
+                sha256 = j.optString("sha256", ""),
+                publishedAt = j.optString("publishedAt", ""),
+                fileSizeBytes = j.optLong("fileSizeBytes", 0L)
+            )
+        }.getOrNull()
     }
 
     fun getAppLanguageTag(context: Context): String {
@@ -202,49 +269,18 @@ object AutonomousThreatCache {
 
     /**
      * Conservative zero-day phishing domain check suitable for DNS blocking (minimizes false positives).
-     * Blocks only clear combinations: IDN punycode brand spoofing or high-risk TLDs impersonating major brands.
+     * Blocks only clear combinations: IDN punycode brand spoofing, high-risk TLDs impersonating
+     * major brands, or hyphenated/subdomain spoofing with credential lures on untrusted apexes.
      */
     fun checkZeroDayPhishingDomain(domainRaw: String): String? {
         val domain = domainRaw.trim().lowercase().trimEnd('.')
         if (domain.isBlank() || !domain.contains('.')) return null
+        if (TrustedDomains.isTrustedPlatform(domain)) return null
 
-        val safeRoots = mapOf(
-            "paypal" to setOf("paypal.com", "paypalobjects.com", "paypal.es", "paypal.com.mx"),
-            "google" to setOf(
-                "google.com", "googleapis.com", "googleusercontent.com", "gstatic.com", "gmail.com",
-                "google.es", "google.com.mx", "google.com.ar", "google.com.co", "google.cl",
-                "google.com.pe", "google.co.uk", "google.de", "google.fr", "google.it", "google.pt",
-                "google.com.br", "google.ca", "withgoogle.com", "google-analytics.com",
-                "googletagmanager.com", "googlesyndication.com", "googleadservices.com"
-            ),
-            "youtube" to setOf(
-                "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com",
-                "youtube-nocookie.com", "ggpht.com", "youtubekids.com"
-            ),
-            "microsoft" to setOf(
-                "microsoft.com", "microsoftonline.com", "msftauth.net", "msauth.net",
-                "office.com", "office365.com", "outlook.com", "live.com", "live.net",
-                "azure.com", "windows.com", "windowsupdate.com", "bing.com", "msn.com", "skype.com"
-            ),
-            "apple" to setOf("apple.com", "icloud.com", "mzstatic.com", "apple-dns.net", "aaplimg.com"),
-            "amazon" to setOf(
-                "amazon.com", "amazon.es", "amazon.com.mx", "amazon.com.br", "amazon.com.ar",
-                "amazon.com.co", "amazon.cl", "amazon.co.uk", "amazon.de", "amazon.fr",
-                "amazon.it", "amazon.ca", "amazon.co.jp", "amazonaws.com", "amzn.to",
-                "media-amazon.com", "ssl-images-amazon.com"
-            ),
-            "netflix" to setOf("netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net", "nflxext.com"),
-            "whatsapp" to setOf("whatsapp.com", "whatsapp.net"),
-            "bbva" to setOf("bbva.com", "bbva.es", "bbva.mx", "bbva.pe", "bbva.com.co", "bbva.com.ar"),
-            "santander" to setOf(
-                "santander.com", "bancosantander.es", "santander.com.mx",
-                "santander.cl", "santander.com.ar", "santander.com.br", "santander.co.uk"
-            ),
-            "correos" to setOf("correos.es", "correos.com"),
-            "mercadopago" to setOf(
-                "mercadopago.com", "mercadopago.com.mx", "mercadopago.com.ar",
-                "mercadopago.cl", "mercadopago.com.co", "mercadopago.com.pe", "mercadopago.com.br"
-            )
+        val monitoredBrands = listOf(
+            "paypal", "google", "youtube", "microsoft", "apple",
+            "amazon", "netflix", "whatsapp", "bbva", "santander",
+            "correos", "mercadopago"
         )
         val highRiskTlds = setOf(
             ".xyz", ".top", ".tk", ".ml", ".ga", ".cf", ".gq", ".click", ".zip", ".mov", ".icu", ".buzz", ".loan"
@@ -253,23 +289,118 @@ object AutonomousThreatCache {
 
         val isPunycode = domain.contains("xn--")
         val hasRiskyTld = highRiskTlds.any { domain.endsWith(it) }
+        val registrableDomain = TrustedDomains.extractRegistrableDomain(domain)
+        val domainTokens = domain.split('.', '-').filter { it.isNotEmpty() }.toSet()
 
-        for ((brand, legitimateSet) in safeRoots) {
-            if (!domain.contains(brand)) continue
-            val isGoogleCcTld = brand == "google" && !hasRiskyTld &&
-                Regex("(^|\\.)google\\.(com?\\.[a-z]{2}|[a-z]{2})$").containsMatchIn(domain)
-            val isLegit = legitimateSet.any { domain == it || domain.endsWith(".$it") } || isGoogleCcTld
-            if (isLegit) return null
+        for (brand in monitoredBrands) {
+            val brandMentioned = brand in domainTokens || (brand.length >= 6 && domain.contains(brand))
+            if (!brandMentioned) continue
+            if (TrustedDomains.isLegitimateBrandDomain(brand, domain)) return null
             if (isPunycode) return "Suplantación punycode de $brand"
             if (hasRiskyTld) return "TLD de alto riesgo suplantando $brand"
-            // Only flag lure words when paired with hyphenation or suspicious subdomain brand spoofing
-            val labels = domain.split('.')
-            val brandNotInRegistrable = labels.size >= 3 && !labels.takeLast(2).joinToString(".").contains(brand)
-            if ((domain.contains('-') || brandNotInRegistrable) && lureWords.any { domain.contains(it) }) {
+            val brandNotInRegistrable = !registrableDomain.contains(brand)
+            if ((domain.contains('-') || brandNotInRegistrable) && lureWords.any { lure -> lure in domainTokens || domain.contains(lure) }) {
                 return "Posible phishing de $brand"
             }
         }
         return null
+    }
+
+    fun syncUserWhitelist(context: Context, domains: List<String>) {
+        val cleaned = domains.map {
+            it.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                .substringBefore("/").trimEnd('.')
+        }.filter { it.isNotBlank() }.toSet()
+        synchronized(lock) {
+            userWhitelistMemoryCache = cleaned
+        }
+        val arr = JSONArray()
+        cleaned.forEach { arr.put(it) }
+        prefs(context).edit().putString(KEY_USER_WHITELIST, arr.toString()).apply()
+    }
+
+    fun addTrustedDomain(context: Context, domainRaw: String): String {
+        val clean = domainRaw.trim().lowercase()
+            .removePrefix("https://").removePrefix("http://").removePrefix("www.")
+            .substringBefore("/").substringBefore(":").trimEnd('.')
+        if (clean.isBlank()) return ""
+        val current = getUserWhitelist(context).toMutableSet()
+        current.add(clean)
+        syncUserWhitelist(context, current.toList())
+        // Also purge from cached blocklist if previously present
+        val map = getBlocklistSnapshot(context)
+        if (clean in map) {
+            val pruned = map.filterKeys { it != clean }
+            synchronized(lock) { domainMemoryCache = pruned }
+        }
+        return clean
+    }
+
+    fun getUserWhitelist(context: Context): List<String> {
+        userWhitelistMemoryCache?.let { return it.toList() }
+        synchronized(lock) {
+            userWhitelistMemoryCache?.let { return it.toList() }
+            val raw = prefs(context).getString(KEY_USER_WHITELIST, null) ?: return emptyList()
+            val set = LinkedHashSet<String>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim().lowercase()
+                    if (item.isNotBlank()) set.add(item)
+                }
+            }
+            userWhitelistMemoryCache = set
+            return set.toList()
+        }
+    }
+
+    fun getCombinedWhitelist(context: Context): List<String> {
+        return getUserWhitelist(context)
+    }
+
+    fun isDomainTrusted(context: Context, domainRaw: String): Boolean {
+        val domain = domainRaw.trim().lowercase().removePrefix("www.").trimEnd('.')
+        if (domain.isBlank()) return false
+        return TrustedDomains.isTrustedPlatform(domain, getUserWhitelist(context))
+    }
+
+    fun addTrustedPhone(context: Context, rawPhone: String): String {
+        val e164 = SmishingAnalyzer.normalizeToE164(rawPhone)
+        val key = e164.ifBlank { rawPhone.trim() }
+        if (key.isBlank()) return ""
+        val updated = (getTrustedPhonesSnapshot(context) + key).toSet()
+        synchronized(lock) {
+            trustedPhonesMemoryCache = updated
+        }
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs(context).edit().putString(KEY_TRUSTED_PHONES, arr.toString()).apply()
+        return key
+    }
+
+    fun getTrustedPhonesSnapshot(context: Context): Set<String> {
+        trustedPhonesMemoryCache?.let { return it }
+        synchronized(lock) {
+            trustedPhonesMemoryCache?.let { return it }
+            val raw = prefs(context).getString(KEY_TRUSTED_PHONES, null) ?: return emptySet()
+            val set = LinkedHashSet<String>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim()
+                    if (item.isNotBlank()) set.add(item)
+                }
+            }
+            trustedPhonesMemoryCache = set
+            return set
+        }
+    }
+
+    fun isPhoneTrusted(context: Context, rawPhone: String): Boolean {
+        val trusted = getTrustedPhonesSnapshot(context)
+        if (trusted.isEmpty()) return false
+        val e164 = SmishingAnalyzer.normalizeToE164(rawPhone)
+        return rawPhone.trim() in trusted || (e164.isNotBlank() && e164 in trusted)
     }
 
     fun saveBlocklistDomains(context: Context, map: Map<String, String>) {
@@ -277,8 +408,9 @@ object AutonomousThreatCache {
         val capped = LinkedHashMap<String, String>()
         var count = 0
         for ((domain, source) in map) {
-            val clean = domain.trim().lowercase()
+            val clean = domain.trim().lowercase().trimEnd('.')
             if (clean.isEmpty()) continue
+            if (TrustedDomains.isProtectedFromDomainBlocklist(clean)) continue
             capped[clean] = source
             count++
             if (count >= MAX_CACHED_DOMAINS) break
@@ -303,8 +435,10 @@ object AutonomousThreatCache {
                 val j = JSONObject(raw)
                 val keys = j.keys()
                 while (keys.hasNext()) {
-                    val k = keys.next()
-                    map[k] = j.optString(k, "feed")
+                    val k = keys.next().trim().lowercase().trimEnd('.')
+                    if (k.isNotEmpty() && !TrustedDomains.isProtectedFromDomainBlocklist(k)) {
+                        map[k] = j.optString(k, "feed")
+                    }
                 }
             }
             domainMemoryCache = map
@@ -315,12 +449,14 @@ object AutonomousThreatCache {
     fun findBlockedDomainSource(context: Context, domainRaw: String): String? {
         val domain = domainRaw.trim().lowercase().trimEnd('.')
         if (domain.isBlank()) return null
+        if (isDomainTrusted(context, domain)) return null
         val map = getBlocklistSnapshot(context)
         if (map.isEmpty()) return null
         map[domain]?.let { return it }
         val labels = domain.split('.')
         for (i in 1 until labels.size - 1) {
             val parent = labels.subList(i, labels.size).joinToString(".")
+            if (TrustedDomains.isWildcardProtectedParent(parent)) continue
             map[parent]?.let { return it }
         }
         return null
@@ -495,6 +631,7 @@ object AutonomousThreatCache {
     }
 
     fun findFraudNumber(context: Context, rawPhone: String): CachedFraudNumber? {
+        if (isPhoneTrusted(context, rawPhone)) return null
         val e164 = SmishingAnalyzer.normalizeToE164(rawPhone)
         if (e164.isBlank()) return null
         val communityMatch = lookupPhoneInMap(getFraudNumbersSnapshot(context), e164, rawPhone)
@@ -513,10 +650,15 @@ object AutonomousThreatCache {
     ): CachedFraudNumber? {
         if (map.isEmpty()) return null
         map[e164]?.let { return it }
-        val digits = rawPhone.filter { it.isDigit() }
-        if (digits.length >= 9) {
-            val tail = digits.takeLast(9)
-            return map.values.firstOrNull { it.phoneNumber.filter { c -> c.isDigit() }.endsWith(tail) }
+        val trimmed = rawPhone.trim()
+        // Only apply local 9-digit suffix matching when caller has no explicit international prefix,
+        // preventing cross-country false positives (e.g. Spain +34 vs US +1 numbers).
+        if (!trimmed.startsWith("+") && !trimmed.startsWith("00")) {
+            val digits = trimmed.filter { it.isDigit() }
+            if (digits.length >= 9) {
+                val tail = digits.takeLast(9)
+                return map.values.firstOrNull { it.phoneNumber.filter { c -> c.isDigit() }.endsWith(tail) }
+            }
         }
         return null
     }

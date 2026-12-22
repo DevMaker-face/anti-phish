@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Mini-SWG</string>
     <string name="app_subtitle">Protección Anti-Fraude en Dispositivo</string>
-    <string name="app_version">v1.1.0</string>
+    <string name="app_version">v1.2.1</string>
     <string name="search_placeholder">Buscar CVEs, URLs, números...</string>
 
     <string name="nav_dashboard">Panel</string>
@@ -56,4 +56,21 @@
     <string name="cd_refresh_intel">Actualizar inteligencia de amenazas</string>
     <string name="cd_clear_search">Limpiar búsqueda</string>
     <string name="cd_close">Cerrar</string>
+
+    <string name="ota_channel_name">Actualizaciones OTA Mini-SWG</string>
+    <string name="ota_channel_desc">Avisos automáticos cuando existe una versión más reciente en GitHub o Google Drive.</string>
+    <string name="ota_card_title">Actualizaciones automáticas (OTA)</string>
+    <string name="ota_auto_check_title">Comprobar actualizaciones automáticamente</string>
+    <string name="ota_auto_check_subtitle">Verifica GitHub Releases y Google Drive al iniciar y cada 6 h en segundo plano</string>
+    <string name="ota_github_repo_label">Repositorio GitHub (usuario/repositorio)</string>
+    <string name="ota_drive_url_label">Enlace o ID de Google Drive (manifiesto JSON o APK)</string>
+    <string name="ota_save_sources_btn">Guardar fuentes OTA</string>
+    <string name="ota_check_now_btn">Buscar actualización</string>
+    <string name="ota_checking_btn">Buscando…</string>
+    <string name="ota_download_btn">Descargar actualización</string>
+    <string name="ota_open_source_btn">Abrir enlace</string>
+    <string name="ota_later_btn">Más tarde</string>
+    <string name="ota_dialog_title">Nueva versión disponible</string>
+    <string name="ota_notif_title">Nueva actualización Mini-SWG %1$s</string>
+    <string name="ota_notif_body">Disponible en %1$s. Pulsa para descargar e instalar (v%2$s → %3$s).</string>
 </resources>

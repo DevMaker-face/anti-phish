@@ -61,7 +61,8 @@ object EmailSpoofingAnalyzer {
         fromOverride: String = "",
         bodyText: String = "",
         attachmentNames: String = "",
-        performNetworkChecks: Boolean = true
+        performNetworkChecks: Boolean = true,
+        mailtoOnly: Boolean = false
     ): EmailAnalysisResult = withContext(Dispatchers.IO) {
         val combined = listOf(rawHeadersOrText, bodyText).joinToString("\n")
         val headers = parseHeaders(rawHeadersOrText)
@@ -72,7 +73,8 @@ object EmailSpoofingAnalyzer {
         val dkimSigHeader = headers["dkim-signature"].orEmpty()
         val authResults = headers["authentication-results"].orEmpty().lowercase()
 
-        val fromAddress = extractFirstEmail(rawFrom).ifBlank { extractFirstEmail(combined) }
+        // Only fall back to extracting an email from rawHeadersOrText (not arbitrary body mentions)
+        val fromAddress = extractFirstEmail(rawFrom).ifBlank { extractFirstEmail(rawHeadersOrText) }
         val displayName = extractDisplayName(rawFrom)
         val replyToAddress = extractFirstEmail(rawReplyTo)
         val returnPathAddress = extractFirstEmail(rawReturnPath)
@@ -92,21 +94,24 @@ object EmailSpoofingAnalyzer {
             findings.add("Reply-To ($replyToDomain) no coincide con el dominio From ($fromDomain)")
         }
         if (fromDomain.isNotBlank() && returnPathDomain.isNotBlank() && !sameRootDomain(fromDomain, returnPathDomain)) {
-            headerMismatch = true
-            score += 20
+            // Legitimate ESPs (SendGrid, Mailchimp, SES) use a separate bounce domain in Return-Path.
+            // Keep informational / minor weight so newsletters aren't flagged unless paired with other anomalies.
+            score += 8
             findings.add("Return-Path ($returnPathDomain) difiere del dominio From ($fromDomain)")
         }
 
-        // 2. Display name / brand spoofing
+        // 2. Display name / brand spoofing (whole-word boundaries prevent "startups"->"ups" or "first"->"irs")
         var spoofedBrand: String? = null
         val displayLower = displayName.lowercase()
         for ((brand, legitimateDomains) in protectedBrands) {
-            if (displayLower.contains(brand) || bodyText.lowercase().contains(brand)) {
-                val matchesLegit = fromDomain.isNotBlank() &&
-                    legitimateDomains.any { fromDomain == it || fromDomain.endsWith(".$it") }
-                if (!matchesLegit && fromDomain.isNotBlank() && displayLower.contains(brand)) {
+            if (displayLower.isNotBlank() && TrustedDomains.containsWholeBrand(displayLower, brand)) {
+                val matchesLegit = fromDomain.isNotBlank() && (
+                    TrustedDomains.isLegitimateBrandDomain(brand, fromDomain) ||
+                        legitimateDomains.any { fromDomain == it || fromDomain.endsWith(".$it") }
+                    )
+                if (!matchesLegit && fromDomain.isNotBlank()) {
                     spoofedBrand = brand
-                    score += 35
+                    score += 38
                     findings.add("Posible suplantación de marca: el nombre visible menciona '$brand' pero el dominio es '$fromDomain'")
                     break
                 }
@@ -161,13 +166,15 @@ object EmailSpoofingAnalyzer {
                     score += 25
                     findings.add("Registro SPF inseguro (+all permite enviar desde cualquier servidor)")
                 } else if (spf.contains("?all")) {
-                    score += 10
+                    score += 8
                     findings.add("Registro SPF neutral (?all)")
                 }
             } else {
                 spfStatus = "missing"
-                score += 15
-                findings.add("El dominio $fromDomain no publica registro SPF (v=spf1)")
+                if (!mailtoOnly) {
+                    score += 10
+                    findings.add("El dominio $fromDomain no publica registro SPF (v=spf1)")
+                }
             }
 
             val dmarcRecords = queryDohTxt("_dmarc.$fromDomain")
@@ -177,14 +184,16 @@ object EmailSpoofingAnalyzer {
                 val policy = Regex("""\bp=([a-zA-Z]+)""", RegexOption.IGNORE_CASE)
                     .find(dmarc)?.groupValues?.get(1)?.lowercase() ?: "none"
                 dmarcStatus = policy
-                if (policy == "none") {
-                    score += 12
+                if (policy == "none" && !mailtoOnly) {
+                    score += 5
                     findings.add("Política DMARC en modo monitoreo (p=none): no bloquea suplantación")
                 }
             } else {
                 dmarcStatus = "missing"
-                score += 20
-                findings.add("El dominio $fromDomain no publica registro DMARC (_dmarc)")
+                if (!mailtoOnly) {
+                    score += 10
+                    findings.add("El dominio $fromDomain no publica registro DMARC (_dmarc)")
+                }
             }
 
             val bimiRecords = queryDohTxt("default._bimi.$fromDomain")
@@ -320,8 +329,7 @@ object EmailSpoofingAnalyzer {
     }
 
     private fun rootDomain(domain: String): String {
-        val parts = domain.lowercase().split(".").filter { it.isNotBlank() }
-        return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else domain.lowercase()
+        return TrustedDomains.extractRegistrableDomain(domain)
     }
 
     private fun queryDohTxt(name: String): List<String> {

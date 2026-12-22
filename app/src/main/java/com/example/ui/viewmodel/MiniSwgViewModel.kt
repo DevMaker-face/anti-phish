@@ -3,8 +3,13 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.autonomous.AutonomousSettings
 import com.example.data.autonomous.AutonomousThreatCache
+import com.example.data.autonomous.OtaCheckResult
+import com.example.data.autonomous.OtaReleaseInfo
+import com.example.data.autonomous.OtaUpdateManager
+import com.example.data.autonomous.OtaVersionComparator
 import com.example.data.autonomous.PublicSpamPhoneFeedClient
 import com.example.data.autonomous.ShieldStatus
 import com.example.data.autonomous.ThreatNotificationHelper
@@ -74,7 +79,11 @@ data class MiniSwgUiState(
     val configSaveMessage: String? = null,
     val configSaveSection: String? = null,
     val autonomousSettings: AutonomousSettings = AutonomousSettings(),
-    val shieldStatus: ShieldStatus = ShieldStatus()
+    val shieldStatus: ShieldStatus = ShieldStatus(),
+    val isCheckingOta: Boolean = false,
+    val otaCheckResult: OtaCheckResult? = null,
+    val availableOtaRelease: OtaReleaseInfo? = null,
+    val showOtaDialog: Boolean = false
 ) {
     val filteredThreats: List<ThreatEvent>
         get() {
@@ -148,6 +157,20 @@ class MiniSwgViewModel @JvmOverloads constructor(
             val savedZeroDays = store.loadZeroDays()
             val autoSettings = AutonomousThreatCache.loadSettings(ctx)
 
+            // Sync user whitelist so background shields (DNS VPN, Click Guard, Notifications) honor it
+            AutonomousThreatCache.syncUserWhitelist(ctx, savedSettings.dns.whitelist)
+
+            // Merge any trusted domains added directly from SafeLinkGuardActivity back into UI settings
+            val cachedUserWhitelist = AutonomousThreatCache.getUserWhitelist(ctx)
+            val effectiveSettings = if (cachedUserWhitelist.any { it !in savedSettings.dns.whitelist }) {
+                val mergedWhitelist = (savedSettings.dns.whitelist + cachedUserWhitelist).distinct()
+                savedSettings.copy(dns = savedSettings.dns.copy(whitelist = mergedWhitelist)).also {
+                    store.saveSettings(it)
+                }
+            } else {
+                savedSettings
+            }
+
             // Restore cached domains in memory for instant scanner lookup
             val cachedDomains = AutonomousThreatCache.getBlocklistSnapshot(ctx)
             if (cachedDomains.isNotEmpty()) {
@@ -172,23 +195,144 @@ class MiniSwgViewModel @JvmOverloads constructor(
             }
             localBlocklistCount = maxOf(blCount, blocklistCache.size)
 
-            AutonomousThreatCache.setDarkModeMirror(ctx, savedSettings.darkMode)
+            val cachedOta = AutonomousThreatCache.getCachedOtaRelease(ctx)?.takeIf { rel ->
+                OtaVersionComparator.isRemoteNewer(
+                    remoteVersionCode = rel.versionCode,
+                    remoteVersionName = rel.versionName,
+                    localVersionCode = BuildConfig.VERSION_CODE,
+                    localVersionName = BuildConfig.VERSION_NAME
+                )
+            }
+            if (cachedOta == null) {
+                AutonomousThreatCache.saveCachedOtaRelease(ctx, null)
+            }
+
+            AutonomousThreatCache.setDarkModeMirror(ctx, effectiveSettings.darkMode)
             _uiState.update {
                 it.copy(
-                    settings = savedSettings,
+                    settings = effectiveSettings,
                     threats = mergedThreats,
                     feeds = savedFeeds,
                     zeroDays = savedZeroDays,
                     autonomousSettings = autoSettings,
                     shieldStatus = AutonomousThreatCache.getShieldStatus(ctx),
-                    stats = buildLocalStats(mergedThreats, savedZeroDays.size)
+                    stats = buildLocalStats(mergedThreats, savedZeroDays.size),
+                    availableOtaRelease = cachedOta
                 )
             }
 
             if (savedZeroDays.isEmpty()) {
                 refreshZeroDays(silent = true)
             }
+
+            val hasOtaSource = autoSettings.otaGithubRepo.isNotBlank() ||
+                autoSettings.otaDriveUrl.isNotBlank() ||
+                BuildConfig.DEFAULT_OTA_GITHUB_REPO.isNotBlank() ||
+                BuildConfig.DEFAULT_OTA_DRIVE_URL.isNotBlank()
+            if (autoSettings.autoCheckOtaUpdates && hasOtaSource) {
+                checkOtaUpdates(silent = true)
+            }
         }
+    }
+
+    fun checkOtaUpdates(silent: Boolean = false) {
+        if (_uiState.value.isCheckingOta) return
+        val ctx = getApplication<Application>().applicationContext
+        val autoSettings = _uiState.value.autonomousSettings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingOta = true) }
+            val result = OtaUpdateManager.checkBothSources(
+                githubRepo = autoSettings.otaGithubRepo,
+                driveUrl = autoSettings.otaDriveUrl
+            )
+            val newer = result.availableUpdate
+            if (newer != null) {
+                AutonomousThreatCache.saveCachedOtaRelease(ctx, newer)
+                if (AutonomousThreatCache.getLastNotifiedOtaKey(ctx) != newer.uniqueVersionKey) {
+                    AutonomousThreatCache.setLastNotifiedOtaKey(ctx, newer.uniqueVersionKey)
+                    ThreatNotificationHelper.notifyOtaUpdate(ctx, newer)
+                }
+            } else if (result.errorMessage == null && (result.checkedGitHub || result.checkedDrive)) {
+                AutonomousThreatCache.saveCachedOtaRelease(ctx, null)
+            }
+
+            _uiState.update { state ->
+                val toast = when {
+                    newer != null -> ToastMessage(
+                        title = "Nueva versión ${newer.formattedVersion}",
+                        message = "Disponible vía ${newer.source.displayName}",
+                        type = "info"
+                    )
+                    !silent && !result.errorMessage.isNullOrBlank() -> ToastMessage(
+                        title = "Actualización OTA",
+                        message = result.errorMessage,
+                        type = "warning"
+                    )
+                    !silent -> ToastMessage(
+                        title = "Mini-SWG está actualizado",
+                        message = "Versión instalada: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        type = "success"
+                    )
+                    else -> state.statusBanner
+                }
+                state.copy(
+                    isCheckingOta = false,
+                    otaCheckResult = result,
+                    availableOtaRelease = newer,
+                    showOtaDialog = if (newer != null) true else state.showOtaDialog,
+                    statusBanner = toast
+                )
+            }
+        }
+    }
+
+    fun saveOtaSources(githubRepo: String, driveUrl: String, autoCheck: Boolean) {
+        val ctx = getApplication<Application>().applicationContext
+        val updated = _uiState.value.autonomousSettings.copy(
+            autoCheckOtaUpdates = autoCheck,
+            otaGithubRepo = githubRepo.trim(),
+            otaDriveUrl = driveUrl.trim()
+        )
+        AutonomousThreatCache.saveSettings(ctx, updated)
+        _uiState.update {
+            it.copy(
+                autonomousSettings = updated,
+                statusBanner = ToastMessage(
+                    title = "Fuentes OTA guardadas",
+                    message = "GitHub y Google Drive actualizados",
+                    type = "success"
+                )
+            )
+        }
+        val hasSource = updated.otaGithubRepo.isNotBlank() ||
+            updated.otaDriveUrl.isNotBlank() ||
+            BuildConfig.DEFAULT_OTA_GITHUB_REPO.isNotBlank() ||
+            BuildConfig.DEFAULT_OTA_DRIVE_URL.isNotBlank()
+        if (hasSource) {
+            checkOtaUpdates(silent = false)
+        }
+    }
+
+    fun openOtaDialogIfAvailable() {
+        val ctx = getApplication<Application>().applicationContext
+        val current = _uiState.value.availableOtaRelease
+            ?: AutonomousThreatCache.getCachedOtaRelease(ctx)?.takeIf { rel ->
+                OtaVersionComparator.isRemoteNewer(
+                    remoteVersionCode = rel.versionCode,
+                    remoteVersionName = rel.versionName,
+                    localVersionCode = BuildConfig.VERSION_CODE,
+                    localVersionName = BuildConfig.VERSION_NAME
+                )
+            }
+        if (current != null) {
+            _uiState.update { it.copy(availableOtaRelease = current, showOtaDialog = true) }
+        } else {
+            checkOtaUpdates(silent = false)
+        }
+    }
+
+    fun dismissOtaDialog() {
+        _uiState.update { it.copy(showOtaDialog = false) }
     }
 
     fun refreshAutonomousStatus() {
@@ -390,9 +534,10 @@ class MiniSwgViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzingUrl = true) }
             val settings = _uiState.value.settings
+            val combinedWhitelist = (settings.dns.whitelist + AutonomousThreatCache.getUserWhitelist(getApplication())).distinct()
             val result = ReputationEngine.analyze(
                 rawInput = cleaned,
-                whitelist = settings.dns.whitelist,
+                whitelist = combinedWhitelist,
                 blocklistMap = blocklistCache.toMap(),
                 blockThreshold = settings.dns.blockThreshold,
                 performNetworkChecks = true
@@ -482,10 +627,13 @@ class MiniSwgViewModel @JvmOverloads constructor(
     fun analyzeSms(sender: String, body: String) {
         if (body.isBlank()) return
         viewModelScope.launch {
+            val combinedWhitelist = (_uiState.value.settings.dns.whitelist +
+                AutonomousThreatCache.getUserWhitelist(getApplication())).distinct()
             val result = SmishingAnalyzer.analyze(
                 senderRaw = sender,
                 messageBody = body,
-                blocklistMap = blocklistCache.toMap()
+                blocklistMap = blocklistCache.toMap(),
+                whitelist = combinedWhitelist
             )
             val action = when (result.riskLevel) {
                 "critical", "high" -> "blocked"
@@ -588,6 +736,57 @@ class MiniSwgViewModel @JvmOverloads constructor(
         store.saveThreats(updated)
         store.saveCounters(localTotalScans, localBlocked, localThreats)
         _uiState.update { it.copy(threats = updated, stats = buildLocalStats(updated)) }
+    }
+
+    fun trustFromThreatEvent(event: ThreatEvent) {
+        val ctx = getApplication<Application>().applicationContext
+        val target = event.target.trim()
+        if (target.isBlank()) return
+        viewModelScope.launch {
+            val isPhone = event.threatType.startsWith("vishing") ||
+                event.threatType.startsWith("tel_") ||
+                event.threatType.startsWith("stir_") ||
+                Regex("""^\+?[0-9\s\-().]{7,18}$""").matches(target)
+
+            val trustedLabel = if (isPhone) {
+                AutonomousThreatCache.addTrustedPhone(ctx, target)
+            } else {
+                val cleanDomain = AutonomousThreatCache.addTrustedDomain(ctx, target)
+                if (cleanDomain.isNotBlank()) {
+                    blocklistCache.remove(cleanDomain)
+                    val currentSettings = _uiState.value.settings
+                    val updatedWhitelist = (currentSettings.dns.whitelist + cleanDomain).distinct()
+                    val nextSettings = currentSettings.copy(dns = currentSettings.dns.copy(whitelist = updatedWhitelist))
+                    store.saveSettings(nextSettings)
+                    _uiState.update { it.copy(settings = nextSettings) }
+                }
+                cleanDomain
+            }
+
+            val updatedThreats = _uiState.value.threats.map { existing ->
+                if (existing.id == event.id || existing.target.equals(target, ignoreCase = true)) {
+                    existing.copy(
+                        action = "allowed",
+                        severity = "clean",
+                        score = 0.0,
+                        reason = "Marcado como confiable por el usuario"
+                    )
+                } else existing
+            }
+            store.saveThreats(updatedThreats)
+            _uiState.update { state ->
+                state.copy(
+                    threats = updatedThreats,
+                    shieldStatus = AutonomousThreatCache.getShieldStatus(ctx),
+                    stats = buildLocalStats(updatedThreats),
+                    statusBanner = ToastMessage(
+                        title = "Falso positivo corregido",
+                        message = "$trustedLabel añadido a tu lista de confianza",
+                        type = "success"
+                    )
+                )
+            }
+        }
     }
 
     fun clearThreats() {
@@ -715,6 +914,7 @@ class MiniSwgViewModel @JvmOverloads constructor(
     }
 
     fun saveDnsConfig(dns: DnsConfig) {
+        AutonomousThreatCache.syncUserWhitelist(getApplication<Application>().applicationContext, dns.whitelist)
         val next = _uiState.value.settings.copy(dns = dns)
         persistSettings("dns", next)
     }

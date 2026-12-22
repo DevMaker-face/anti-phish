@@ -56,7 +56,8 @@ object SmishingAnalyzer {
     fun analyze(
         senderRaw: String,
         messageBody: String,
-        blocklistMap: Map<String, String> = emptyMap()
+        blocklistMap: Map<String, String> = emptyMap(),
+        whitelist: List<String> = emptyList()
     ): SmsAnalysisResult {
         val sender = senderRaw.trim()
         val body = messageBody.trim()
@@ -67,15 +68,12 @@ object SmishingAnalyzer {
         // 1. Sender classification & homoglyph spoofing hints
         val senderType = classifySender(sender)
         val senderSpoofHints = mutableListOf<String>()
-        if (senderType == "alphanumeric") {
-            val hasZeroOrOneSubstitute = Regex("""[A-Za-z][01][A-Za-z]""").containsMatchIn(sender)
+        if (senderType == "alphanumeric" && !sender.contains(" ")) {
+            val hasZeroOrOneSubstitute = Regex("""^[A-Za-z0-9\-_]{3,15}$""").matches(sender) &&
+                Regex("""[A-Za-z][01][A-Za-z]""").containsMatchIn(sender)
             if (hasZeroOrOneSubstitute) {
                 senderSpoofHints.add("El remitente '$sender' mezcla letras y dígitos (posible homóglifo ej. 0 por O)")
                 score += 22
-            }
-            if (sender.length in 3..11 && lower.contains("http")) {
-                senderSpoofHints.add("Remitente alfanumérico con enlace: puede ser suplantado fácilmente (Sender ID spoofing)")
-                score += 12
             }
         }
         findings.addAll(senderSpoofHints)
@@ -89,23 +87,31 @@ object SmishingAnalyzer {
 
         val shortenedUrls = mutableListOf<String>()
         val flaggedDomains = mutableListOf<String>()
+        val untrustedUrls = mutableListOf<String>()
 
         for (rawUrl in extractedUrls) {
             val normalized = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
             val domain = ReputationEngine.extractDomain(normalized)
+            val isTrusted = TrustedDomains.isTrustedPlatform(domain, whitelist)
+            if (!isTrusted) {
+                untrustedUrls.add(rawUrl)
+            }
             if (shorteners.any { domain == it || domain.endsWith(".$it") }) {
                 shortenedUrls.add(rawUrl)
-                score += 28
+                score += 18
+                continue
             }
+            if (isTrusted) continue
+
             val blockSource = blocklistMap[domain]
             if (blockSource != null) {
                 flaggedDomains.add("$domain ($blockSource)")
-                score += 45
+                score += 50
             } else {
-                val quick = ReputationEngine.analyzeDomainLocalOnly(normalized)
+                val quick = ReputationEngine.analyzeDomainLocalOnly(normalized, whitelist)
                 if (quick >= 45.0) {
                     flaggedDomains.add(domain)
-                    score += 30
+                    score += 32
                 }
             }
         }
@@ -117,27 +123,39 @@ object SmishingAnalyzer {
             findings.add("Dominio(s) sospechoso(s) o en blocklist: ${flaggedDomains.joinToString(", ")}")
         }
 
-        // 3. OTP / Verification code lure detection
+        // 3. Urgency cues (computed before OTP/callback correlation)
+        val urgencyHits = urgencyKeywords.filter { lower.contains(it) }.distinct()
+        if (urgencyHits.isNotEmpty()) {
+            score += (urgencyHits.size * 8).coerceAtMost(32)
+            findings.add("Señuelo de urgencia/amenaza: ${urgencyHits.take(4).joinToString(", ")}")
+        }
+
+        // 4. OTP / Verification code lure detection (exclude years 1990..2099 and order IDs #1234)
         val hasOtpKeyword = otpKeywords.any { lower.contains(it) }
         val rawCodes = if (hasOtpKeyword) {
-            otpCodeRegex.findAll(body).map { it.value }.distinct().take(4).toList()
+            otpCodeRegex.findAll(body)
+                .filter { match ->
+                    val start = match.range.first
+                    val prevChar = if (start > 0) body[start - 1] else ' '
+                    val num = match.value.toIntOrNull()
+                    val isLikelyYear = match.value.length == 4 && num != null && num in 1990..2099
+                    val isOrderRef = prevChar == '#' || prevChar == '$' || prevChar == '€'
+                    !isLikelyYear && !isOrderRef
+                }
+                .map { it.value }
+                .distinct()
+                .take(4)
+                .toList()
         } else emptyList()
         val otpDetected = hasOtpKeyword && rawCodes.isNotEmpty()
         if (otpDetected) {
-            if (extractedUrls.isNotEmpty()) {
-                score += 30
+            if (untrustedUrls.isNotEmpty()) {
+                score += 32
                 findings.add("Alerta AiTM/OTP: combina código de verificación con enlace externo")
-            } else {
+            } else if (extractedUrls.isEmpty()) {
                 score += 10
                 findings.add("Contiene código temporal/OTP: nunca lo compartas por llamada o SMS")
             }
-        }
-
-        // 4. Urgency cues
-        val urgencyHits = urgencyKeywords.filter { lower.contains(it) }.distinct()
-        if (urgencyHits.isNotEmpty()) {
-            score += (urgencyHits.size * 7).coerceAtMost(28)
-            findings.add("Señuelo de urgencia/amenaza: ${urgencyHits.take(4).joinToString(", ")}")
         }
 
         // 5. Category inference
@@ -147,8 +165,10 @@ object SmishingAnalyzer {
             .maxByOrNull { it.second }
             ?.first ?: ScamCategory.OTHER
 
-        // 6. Request for callback number or money
-        if (lower.contains("llama al") || lower.contains("call us") || lower.contains("whatsapp") || lower.contains("bizum")) {
+        // 6. Request for callback number or money transfer (only escalate with urgency/untrusted URL or explicit transfer)
+        val hasDirectTransferCue = lower.contains("llama al") || lower.contains("call us") || lower.contains("bizum")
+        val hasWhatsappLure = lower.contains("whatsapp") && (urgencyHits.isNotEmpty() || untrustedUrls.isNotEmpty())
+        if (hasDirectTransferCue || hasWhatsappLure) {
             score += 15
             findings.add("Induce a llamar o responder por un canal secundario (callback/WhatsApp/Bizum)")
         }

@@ -350,15 +350,21 @@ private fun SafeLinkGuardScreen(
             "mailto" -> {
                 val address = uri.schemeSpecificPart.orEmpty().substringBefore("?").trim()
                 val domain = address.substringAfter("@", "").lowercase()
-                val blockSource = AutonomousThreatCache.findBlockedDomainSource(context, domain)
+                val isTrusted = AutonomousThreatCache.isDomainTrusted(context, domain)
+                val blockSource = if (isTrusted) null else AutonomousThreatCache.findBlockedDomainSource(context, domain)
                 val analysis = EmailSpoofingAnalyzer.analyze(
                     rawHeadersOrText = "",
                     fromOverride = address,
                     bodyText = "",
                     attachmentNames = "",
-                    performNetworkChecks = true
+                    performNetworkChecks = !isTrusted,
+                    mailtoOnly = true
                 )
-                val finalScore = if (blockSource != null) maxOf(analysis.riskScore, 95) else analysis.riskScore
+                val finalScore = when {
+                    isTrusted -> 0
+                    blockSource != null -> maxOf(analysis.riskScore, 95)
+                    else -> analysis.riskScore
+                }
                 val riskLevel = when {
                     finalScore >= 75 -> "critical"
                     finalScore >= 50 -> "high"
@@ -369,7 +375,7 @@ private fun SafeLinkGuardScreen(
                     if (blockSource != null) add("Dominio en lista negra de amenazas ($blockSource)")
                     addAll(analysis.findings)
                 }
-                val shouldWarn = finalScore >= settings.minAlertScore || blockSource != null
+                val shouldWarn = !isTrusted && (finalScore >= settings.minAlertScore || blockSource != null)
                 if (!shouldWarn && settings.autoOpenSafeLinks) {
                     onProceedMail(uri)
                 } else {
@@ -405,25 +411,31 @@ private fun SafeLinkGuardScreen(
                     rawUrl = rawUrl,
                     stripTrackersEnabled = settings.stripUrlTrackers
                 )
-                val blockSource = AutonomousThreatCache.findBlockedDomainSource(context, prep.finalDomain)
-                val zeroDayHit = AutonomousThreatCache.checkZeroDayPhishingDomain(prep.finalDomain)
+                val combinedWhitelist = AutonomousThreatCache.getCombinedWhitelist(context)
+                val isTrusted = AutonomousThreatCache.isDomainTrusted(context, prep.finalDomain)
+                val blockSource = if (isTrusted) null else AutonomousThreatCache.findBlockedDomainSource(context, prep.finalDomain)
+                val zeroDayHit = if (isTrusted) null else AutonomousThreatCache.checkZeroDayPhishingDomain(prep.finalDomain)
                 val blockMap = if (blockSource != null) mapOf(prep.finalDomain to blockSource) else emptyMap()
                 val rep = ReputationEngine.analyze(
                     rawInput = prep.cleanedUrl,
-                    whitelist = emptyList(),
+                    whitelist = combinedWhitelist,
                     blocklistMap = blockMap,
                     blockThreshold = settings.autoBlockThreshold,
-                    performNetworkChecks = blockSource == null && zeroDayHit == null
+                    performNetworkChecks = !isTrusted && blockSource == null && zeroDayHit == null
                 )
 
                 val lowerPath = prep.cleanedUrl.substringBefore("?").lowercase()
                 val riskyExts = listOf(".apk", ".exe", ".msi", ".bat", ".cmd", ".scr", ".vbs", ".ps1", ".iso", ".dmg", ".jar")
                 val matchedDownloadExt = riskyExts.firstOrNull { lowerPath.endsWith(it) }
-                val insecureLogin = prep.cleanedUrl.startsWith("http://", ignoreCase = true) &&
-                    listOf("login", "signin", "verify", "bank", "banco", "pay", "pago", "password", "cuenta")
-                        .any { prep.cleanedUrl.lowercase().contains(it) }
+                val insecureAuthRegex = Regex(
+                    """/(?:login|signin|sign-in|auth|verify|password|checkout|wallet|pago)(?:[/?#.]|$)|[?&](?:password|pass|pwd|otp|token|pin|card|cvv)=""",
+                    RegexOption.IGNORE_CASE
+                )
+                val insecureLogin = !isTrusted &&
+                    prep.cleanedUrl.startsWith("http://", ignoreCase = true) &&
+                    insecureAuthRegex.containsMatchIn(prep.cleanedUrl)
 
-                var score = rep.score.toInt().coerceIn(0, 100)
+                var score = if (isTrusted) 0 else rep.score.toInt().coerceIn(0, 100)
                 if (zeroDayHit != null) score = maxOf(score, 85)
                 if (matchedDownloadExt != null) score = maxOf(score, 78)
                 if (insecureLogin) score = maxOf(score, 65)
@@ -444,7 +456,7 @@ private fun SafeLinkGuardScreen(
                     }
                 }
                 val isRisky = blockSource != null || zeroDayHit != null || matchedDownloadExt != null ||
-                    insecureLogin || score >= settings.minAlertScore || rep.isBlocked
+                    insecureLogin || (!isTrusted && (score >= settings.minAlertScore || rep.isBlocked))
                 if (!isRisky && settings.autoOpenSafeLinks) {
                     onProceedUrl(prep.cleanedUrl)
                 } else {
@@ -598,6 +610,23 @@ private fun SafeLinkGuardScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Volver (Recomendado)")
                             }
+                            if (s.prep.finalDomain.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        AutonomousThreatCache.addTrustedDomain(context, s.prep.finalDomain)
+                                        onProceedUrl(s.prep.cleanedUrl)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("guard_trust_domain_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Confiar en ${s.prep.finalDomain}")
+                                }
+                            }
                             TextButton(
                                 onClick = { onProceedUrl(s.prep.cleanedUrl) },
                                 modifier = Modifier
@@ -683,6 +712,19 @@ private fun SafeLinkGuardScreen(
                             ) {
                                 Text("Cancelar llamada (Recomendado)")
                             }
+                            OutlinedButton(
+                                onClick = {
+                                    AutonomousThreatCache.addTrustedPhone(context, s.normalizedE164.ifBlank { s.rawNumber })
+                                    onProceedPhone(s.rawNumber)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("guard_trust_phone_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Confiar en este número")
+                            }
                             TextButton(
                                 onClick = { onProceedPhone(s.rawNumber) },
                                 modifier = Modifier.height(48.dp)
@@ -746,6 +788,21 @@ private fun SafeLinkGuardScreen(
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text("No escribir (Seguro)")
+                            }
+                            if (s.domain.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        AutonomousThreatCache.addTrustedDomain(context, s.domain)
+                                        onProceedMail(uri)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("guard_trust_mail_domain_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Confiar en ${s.domain}")
+                                }
                             }
                             TextButton(onClick = { onProceedMail(uri) }, modifier = Modifier.height(48.dp)) {
                                 Text("Continuar al correo", color = swg.mutedText)

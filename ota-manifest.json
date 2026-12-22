@@ -1,0 +1,9 @@
+{
+  "versionCode": 3,
+  "versionName": "1.2.1",
+  "tag": "v1.2.1",
+  "apkUrl": "",
+  "changelog": "Correccion de feeds phishing_database y urlhaus_public con espejos activos sin API key, y nuevas fuentes anti-estafa (CERT Polska, HaGeZi TIF/Fake, Blocklist Project scam/fraud/phishing/ransomware, Spam404).",
+  "sha256": "",
+  "publishedAt": "2026-12-22"
+}

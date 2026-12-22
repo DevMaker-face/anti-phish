@@ -134,7 +134,10 @@ class MiniSwgNotificationListener : NotificationListenerService() {
         minAlertScore: Int,
         autoBlockThreshold: Int
     ) {
-        val fromHint = if (subText.contains("@")) subText else senderLabel
+        val whitelist = AutonomousThreatCache.getCombinedWhitelist(this)
+        // NOTE: On Android Gmail/Outlook, EXTRA_SUB_TEXT is the recipient's own account email (or folder),
+        // NOT the sender's address. Only pass senderLabel as fromHint if it explicitly contains '@'.
+        val fromHint = if (senderLabel.contains("@")) senderLabel else ""
         val emailResult = EmailSpoofingAnalyzer.analyze(
             rawHeadersOrText = "",
             fromOverride = fromHint,
@@ -150,6 +153,7 @@ class MiniSwgNotificationListener : NotificationListenerService() {
         val urls = (emailResult.extractedUrls + urlRegex.findAll(body).map { it.value }).distinct().take(6)
         for (rawUrl in urls) {
             val domain = ReputationEngine.extractDomain(rawUrl)
+            if (AutonomousThreatCache.isDomainTrusted(this, domain)) continue
             val blockSource = AutonomousThreatCache.findBlockedDomainSource(this, domain)
             if (blockSource != null) {
                 score = maxOf(score, 92)
@@ -157,7 +161,7 @@ class MiniSwgNotificationListener : NotificationListenerService() {
                 extraFindings.add("Enlace en blocklist ($blockSource): $domain")
                 break
             }
-            val quickScore = ReputationEngine.analyzeDomainLocalOnly(rawUrl).toInt()
+            val quickScore = ReputationEngine.analyzeDomainLocalOnly(rawUrl, whitelist).toInt()
             if (quickScore >= 45) {
                 score = maxOf(score, quickScore)
                 flaggedDomain = domain
@@ -166,10 +170,12 @@ class MiniSwgNotificationListener : NotificationListenerService() {
         }
 
         // Also match local SMS/phishing urgency + shortener heuristics for email snippets
-        val smsHeuristic = SmishingAnalyzer.analyze(senderLabel, body, blocklist)
-        if (smsHeuristic.shortenedUrls.isNotEmpty()) {
+        val smsHeuristic = SmishingAnalyzer.analyze(senderLabel, body, blocklist, whitelist)
+        if (smsHeuristic.shortenedUrls.isNotEmpty() || smsHeuristic.flaggedDomains.isNotEmpty()) {
             score = maxOf(score, smsHeuristic.riskScore)
-            extraFindings.add("Incluye enlace acortado sospechoso")
+            if (smsHeuristic.shortenedUrls.isNotEmpty()) {
+                extraFindings.add("Incluye enlace acortado sospechoso")
+            }
         }
 
         if (score < minAlertScore) return
@@ -212,10 +218,12 @@ class MiniSwgNotificationListener : NotificationListenerService() {
         minAlertScore: Int,
         autoBlockThreshold: Int
     ) {
+        val whitelist = AutonomousThreatCache.getCombinedWhitelist(this)
         val result = SmishingAnalyzer.analyze(
             senderRaw = senderLabel,
             messageBody = body,
-            blocklistMap = blocklist
+            blocklistMap = blocklist,
+            whitelist = whitelist
         )
         var score = result.riskScore
         var flaggedTarget = result.flaggedDomains.firstOrNull()?.substringBefore(" ")

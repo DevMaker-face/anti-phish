@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -68,6 +69,7 @@ fun ThreatsScreen(
     onSyncFeeds: () -> Unit,
     onRefreshZeroDays: () -> Unit,
     onClearThreats: () -> Unit,
+    onTrustEvent: (ThreatEvent) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val swg = LocalSwgColors.current
@@ -287,7 +289,10 @@ fun ThreatsScreen(
                     }
                 } else {
                     items(events, key = { it.id }) { event ->
-                        ThreatEventCard(event = event)
+                        ThreatEventCard(
+                            event = event,
+                            onTrust = { onTrustEvent(event) }
+                        )
                     }
                 }
             }
@@ -446,8 +451,12 @@ private fun ThreatFeedRow(feed: ThreatFeed) {
 }
 
 @Composable
-private fun ThreatEventCard(event: ThreatEvent) {
+private fun ThreatEventCard(
+    event: ThreatEvent,
+    onTrust: () -> Unit
+) {
     val swg = LocalSwgColors.current
+    val canTrust = event.action != "allowed" && event.severity != "clean" && event.target.isNotBlank()
     SwgCard {
         Column(
             modifier = Modifier
@@ -502,6 +511,21 @@ private fun ThreatEventCard(event: ThreatEvent) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (canTrust) {
+                OutlinedButton(
+                    onClick = onTrust,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("trust_event_button_${event.id}"),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("No es amenaza · Confiar")
+                }
             }
 
             HorizontalDivider(color = swg.border.copy(alpha = 0.6f))

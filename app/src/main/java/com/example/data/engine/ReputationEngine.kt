@@ -16,6 +16,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
@@ -23,33 +24,32 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
 
 /**
- * Native Kotlin port of local-dns-proxy/internal/reputation/engine.go,
- * local-dns-proxy/cmd/main.go heuristics, and mini-swg/content-api/app/main.py.
- * Enforces standard system TLS certificate validation on all HTTPS connections.
+ * Native Kotlin reputation engine combining local heuristics, DoH DNS verification,
+ * RDAP/WHOIS age analysis, TLS X.509 certificate inspection, and HTML content heuristics.
  */
 object ReputationEngine {
 
     val suspiciousTlds = listOf(
         ".xyz", ".top", ".loan", ".click", ".country", ".stream", ".gdn",
-        ".mom", ".xin", ".kim", ".cf", ".tk", ".ml", ".ga", ".work", ".party",
+        ".mom", ".xin", ".kim", ".cf", ".tk", ".ml", ".ga", ".gq", ".work", ".party",
         ".racing", ".science", ".accountant", ".download", ".faith", ".trade",
-        ".date", ".bid", ".win", ".review", ".men", ".cricket", ".fit"
+        ".date", ".bid", ".win", ".review", ".men", ".cricket", ".fit", ".zip", ".mov", ".icu", ".buzz"
     )
 
     val brandKeywords = listOf(
         "paypal", "amazon", "microsoft", "apple", "google", "facebook",
         "instagram", "whatsapp", "netflix", "spotify", "github", "gitlab",
-        "bitbucket", "atlassian", "slack", "discord", "telegram", "signal",
-        "protonmail", "outlook", "office365", "azure", "aws", "cloudflare",
-        "digitalocean", "linode", "vultr", "hetzner", "ovh", "scaleway",
-        "binance", "coinbase", "kraken", "metamask", "wallet", "bank",
-        "chase", "wellsfargo", "bankofamerica", "citi", "hsbc", "santander"
+        "bitbucket", "atlassian", "discord", "telegram", "protonmail",
+        "outlook", "office365", "azure", "binance", "coinbase", "kraken",
+        "metamask", "chase", "wellsfargo", "bankofamerica", "citibank", "hsbc",
+        "santander", "bbva", "caixabank", "mercadopago", "correos", "dhl", "fedex"
     )
 
     private val cloudProviders = mapOf(
@@ -68,30 +68,12 @@ object ReputationEngine {
         "firebaseapp.com" to "Firebase"
     )
 
-    private val legitimateDomains = mapOf(
-        "paypal" to setOf("paypal.com", "paypalobjects.com"),
-        "amazon" to setOf("amazon.com", "amazonaws.com", "amzn.com"),
-        "microsoft" to setOf("microsoft.com", "office.com", "office365.com", "azure.com", "live.com", "outlook.com"),
-        "apple" to setOf("apple.com", "icloud.com", "itunes.com"),
-        "google" to setOf("google.com", "googleapis.com", "gmail.com", "youtube.com", "gstatic.com"),
-        "facebook" to setOf("facebook.com", "fb.com", "instagram.com", "whatsapp.com"),
-        "github" to setOf("github.com", "github.io", "githubassets.com"),
-        "gitlab" to setOf("gitlab.com"),
-        "netflix" to setOf("netflix.com", "nflxvideo.net"),
-        "spotify" to setOf("spotify.com", "scdn.co")
-    )
-
     private val suspiciousJsPatterns = listOf(
-        "eval(" to Regex("""eval\s*\(""", RegexOption.IGNORE_CASE),
-        "atob(" to Regex("""atob\s*\(""", RegexOption.IGNORE_CASE),
-        "btoa(" to Regex("""btoa\s*\(""", RegexOption.IGNORE_CASE),
-        "document.write(" to Regex("""document\.write\s*\(""", RegexOption.IGNORE_CASE),
-        "innerHTML=" to Regex("""innerHTML\s*=""", RegexOption.IGNORE_CASE),
-        "location.href=" to Regex("""location\.href\s*=""", RegexOption.IGNORE_CASE),
-        "window.open(" to Regex("""window\.open\s*\(""", RegexOption.IGNORE_CASE),
-        "navigator.sendBeacon" to Regex("""navigator\.sendBeacon""", RegexOption.IGNORE_CASE),
-        "crypto.subtle" to Regex("""crypto\.subtle""", RegexOption.IGNORE_CASE),
-        "WebAssembly" to Regex("""WebAssembly""", RegexOption.IGNORE_CASE)
+        "eval(atob(" to Regex("""eval\s*\(\s*atob\s*\(""", RegexOption.IGNORE_CASE),
+        "eval(packed)" to Regex("""eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k""", RegexOption.IGNORE_CASE),
+        "fromCharCode-chain" to Regex("""String\.fromCharCode\s*\((?:\s*\d+\s*,){5,}""", RegexOption.IGNORE_CASE),
+        "unescape(%u)" to Regex("""unescape\s*\(\s*['"]%[0-9a-f]{2,}""", RegexOption.IGNORE_CASE),
+        "hidden-iframe" to Regex("""<iframe[^>]*(?:width\s*=\s*['"]?[01]['"]?|display\s*:\s*none|visibility\s*:\s*hidden)""", RegexOption.IGNORE_CASE)
     )
 
     private val privacyKeywords = listOf(
@@ -106,12 +88,18 @@ object ReputationEngine {
     private val passwordFieldRegex = Regex("""<input[^>]*type=['"]password['"]""", RegexOption.IGNORE_CASE)
     private val loginFormRegex = Regex("""<form[^>]*action=['"][^'"]*(login|signin|auth|verify)""", RegexOption.IGNORE_CASE)
     private val titleRegex = Regex("""<title[^>]*>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+    private val headingRegex = Regex("""<h[12][^>]*>([^<]{2,120})</h[12]>""", RegexOption.IGNORE_CASE)
     private val scriptTagRegex = Regex("""<script[^>]*>""", RegexOption.IGNORE_CASE)
     private val iframeTagRegex = Regex("""<iframe[^>]*>""", RegexOption.IGNORE_CASE)
 
     fun extractDomain(rawInput: String): String {
         var input = rawInput.trim().lowercase()
         input = input.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+        val atIdx = input.indexOf('@')
+        val slashBeforeAt = input.indexOf('/')
+        if (atIdx != -1 && (slashBeforeAt == -1 || atIdx < slashBeforeAt)) {
+            input = input.substring(atIdx + 1)
+        }
         val slashIdx = input.indexOf('/')
         if (slashIdx != -1) input = input.substring(0, slashIdx)
         val queryIdx = input.indexOf('?')
@@ -152,27 +140,29 @@ object ReputationEngine {
         }
     }
 
-    fun analyzeDomainLocalOnly(rawInput: String): Double {
+    fun analyzeDomainLocalOnly(rawInput: String, whitelist: List<String> = emptyList()): Double {
         val domain = extractDomain(rawInput)
         if (domain.isBlank()) return 0.0
+        if (TrustedDomains.isTrustedPlatform(domain, whitelist)) return 0.0
+
         var score = 0.0
         if (isIpAddress(domain)) score += 50.0
         if (domain.contains("xn--")) score += 45.0
         if (suspiciousTlds.any { domain.endsWith(it) }) score += 35.0
-        val labels = domain.split('.')
-        if (labels.size > 4) score += 20.0
-        if (domain.count { it == '-' } >= 2) score += 15.0
+        val labels = domain.split('.').filter { it.isNotEmpty() }
+        if (labels.size > 5) score += 20.0
+        if (domain.count { it == '-' } >= 3) score += 15.0
+
+        val domainTokens = domain.split('.', '-').filter { it.isNotEmpty() }.toSet()
         for (brand in brandKeywords) {
-            if (domain.contains(brand)) {
-                val legit = legitimateDomains[brand]
-                if (legit == null || legit.none { domain == it || domain.endsWith(".$it") }) {
-                    score += 35.0
-                    break
-                }
+            val matched = brand in domainTokens || (brand.length >= 6 && domain.contains(brand))
+            if (matched && !TrustedDomains.isLegitimateBrandDomain(brand, domain)) {
+                score += 35.0
+                break
             }
         }
         val mainLabel = labels.firstOrNull().orEmpty()
-        if (mainLabel.length >= 10 && shannonEntropy(mainLabel) > 3.5) score += 20.0
+        if (mainLabel.length >= 14 && shannonEntropy(mainLabel) > 3.95) score += 20.0
         return min(score, 100.0)
     }
 
@@ -189,7 +179,14 @@ object ReputationEngine {
         return round(entropy * 100.0) / 100.0
     }
 
-    fun checkHeuristics(domain: String, maxDepth: Int = 5, entropyThreshold: Double = 3.5): List<String> {
+    fun checkHeuristics(
+        domain: String,
+        maxDepth: Int = 5,
+        entropyThreshold: Double = 3.95,
+        whitelist: List<String> = emptyList()
+    ): List<String> {
+        if (TrustedDomains.isTrustedPlatform(domain, whitelist)) return emptyList()
+
         val hits = mutableListOf<String>()
         if (domain.contains("xn--")) {
             hits.add("Punycode/IDN homograph indicator (xn--)")
@@ -197,24 +194,28 @@ object ReputationEngine {
         suspiciousTlds.firstOrNull { domain.endsWith(it) }?.let { tld ->
             hits.add("Suspicious TLD detected: $tld")
         }
-        val labels = domain.split('.')
-        if (labels.size >= 3) {
-            val subdomain = labels.dropLast(2).joinToString(".")
-            val mainDomain = labels.takeLast(2).joinToString(".")
-            val tld = labels.last()
+
+        val labels = domain.split('.').filter { it.isNotEmpty() }
+        val registrableDomain = TrustedDomains.extractRegistrableDomain(domain)
+        val regLabelCount = registrableDomain.split('.').size
+        if (labels.size > regLabelCount) {
+            val subdomain = labels.dropLast(regLabelCount).joinToString(".")
+            val subTokens = subdomain.split('.', '-').filter { it.isNotEmpty() }.toSet()
             for (brand in brandKeywords) {
-                if (subdomain.contains(brand)) {
-                    val expectedBrandDomain = "$brand.$tld"
-                    if (mainDomain != expectedBrandDomain && !mainDomain.endsWith(".$expectedBrandDomain")) {
-                        hits.add("Brand keyword '$brand' in subdomain (main: $mainDomain)")
-                    }
+                val brandInSub = brand in subTokens || (brand.length >= 6 && subdomain.contains(brand))
+                if (brandInSub && !TrustedDomains.isLegitimateBrandDomain(brand, domain) && !registrableDomain.contains(brand)) {
+                    hits.add("Brand keyword '$brand' in subdomain (main: $registrableDomain)")
                 }
             }
         }
         if (labels.size > maxDepth) {
             hits.add("Excessive subdomain depth (${labels.size} > $maxDepth)")
         }
-        val maxEntropy = labels.maxOfOrNull { shannonEntropy(it) } ?: 0.0
+        // Check entropy only on host/subdomain labels >= 14 chars (ignores TLD and normal words)
+        val contentLabels = if (labels.size > TrustedDomains.getPublicSuffixLabelCount(domain)) {
+            labels.dropLast(TrustedDomains.getPublicSuffixLabelCount(domain))
+        } else labels
+        val maxEntropy = contentLabels.filter { it.length >= 14 }.maxOfOrNull { shannonEntropy(it) } ?: 0.0
         if (maxEntropy > entropyThreshold) {
             hits.add("High label Shannon entropy ($maxEntropy > $entropyThreshold)")
         }
@@ -230,13 +231,10 @@ object ReputationEngine {
     ): ReputationScore = withContext(Dispatchers.IO) {
         val domain = extractDomain(rawInput)
         val url = normalizeUrl(rawInput)
-        val isWhitelisted = whitelist.any { wl ->
-            val clean = wl.trim().lowercase()
-            clean.isNotEmpty() && (domain == clean || domain.endsWith(".$clean"))
-        }
+        val isWhitelisted = TrustedDomains.isTrustedPlatform(domain, whitelist)
 
-        val blocklistSource = findBlocklistMatch(domain, blocklistMap)
-        val heuristicHits = checkHeuristics(domain)
+        val blocklistSource = if (isWhitelisted) null else findBlocklistMatch(domain, blocklistMap)
+        val heuristicHits = checkHeuristics(domain, whitelist = whitelist)
         val entropy = domain.split('.').maxOfOrNull { shannonEntropy(it) } ?: 0.0
 
         var dnsInfo: DnsInfo? = null
@@ -246,9 +244,10 @@ object ReputationEngine {
         var usedNetwork = false
 
         if (performNetworkChecks && isValidDomain(domain)) {
+            val apexDomain = TrustedDomains.extractRegistrableDomain(domain)
             coroutineScope {
-                val dnsDef = async { runCatching { queryDnsOverHttps(domain) }.getOrNull() }
-                val whoisDef = async { runCatching { queryRdap(domain) }.getOrNull() }
+                val dnsDef = async { runCatching { queryDnsOverHttps(domain, apexDomain) }.getOrNull() }
+                val whoisDef = async { runCatching { queryRdap(apexDomain) }.getOrNull() }
                 val sslAndContentDef = async { runCatching { inspectHttpsAndContent(url, domain) }.getOrNull() }
 
                 dnsInfo = dnsDef.await()
@@ -288,7 +287,8 @@ object ReputationEngine {
             blocklistSource = blocklistSource,
             sslInfo = sslInfo,
             whoisInfo = whoisInfo,
-            contentInfo = contentInfo
+            contentInfo = contentInfo,
+            isTrustedWhitelist = isWhitelisted
         )
 
         val isBlocked = !isWhitelisted && (blocklistSource != null || finalScore >= blockThreshold || policy.action == "deny")
@@ -324,21 +324,23 @@ object ReputationEngine {
     }
 
     private fun findBlocklistMatch(domain: String, blocklistMap: Map<String, String>): String? {
+        if (TrustedDomains.isTrustedPlatform(domain)) return null
         blocklistMap[domain]?.let { return it }
         val labels = domain.split('.')
         for (i in 1 until labels.size - 1) {
             val parent = labels.subList(i, labels.size).joinToString(".")
+            if (TrustedDomains.isWildcardProtectedParent(parent)) continue
             blocklistMap[parent]?.let { return it }
         }
         return null
     }
 
-    private fun queryDnsOverHttps(domain: String): DnsInfo {
-        val aResp = dohQuery(domain, "A")
-        val aaaaResp = dohQuery(domain, "AAAA")
-        val mxResp = dohQuery(domain, "MX")
-        val txtResp = dohQuery(domain, "TXT")
-        val nsResp = dohQuery(domain, "NS")
+    private fun queryDnsOverHttps(hostDomain: String, apexDomain: String): DnsInfo {
+        val aResp = dohQuery(hostDomain, "A")
+        val aaaaResp = dohQuery(hostDomain, "AAAA")
+        val mxResp = dohQuery(apexDomain, "MX")
+        val txtResp = dohQuery(apexDomain, "TXT")
+        val nsResp = dohQuery(apexDomain, "NS")
 
         val aAnswers = aResp?.optJSONArray("Answer")
         val hasA = aAnswers != null && aAnswers.length() > 0
@@ -383,9 +385,8 @@ object ReputationEngine {
             }
         }
 
-        // Also check _dmarc.<domain> TXT if missing at apex
         if (!hasDmarc) {
-            val dmarcResp = dohQuery("_dmarc.$domain", "TXT")
+            val dmarcResp = dohQuery("_dmarc.$apexDomain", "TXT")
             val dmarcAnswers = dmarcResp?.optJSONArray("Answer")
             if (dmarcAnswers != null) {
                 for (i in 0 until dmarcAnswers.length()) {
@@ -525,19 +526,25 @@ object ReputationEngine {
         }
     }
 
-    private fun inspectHttpsAndContent(urlString: String, domain: String): Pair<SslInfo, ContentInfo?> {
+    private fun inspectHttpsAndContent(urlString: String, domain: String): Pair<SslInfo?, ContentInfo?> {
         val httpsUrl = if (urlString.startsWith("https://")) urlString else "https://$domain"
         val conn = (URL(httpsUrl).openConnection() as HttpsURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = true
             connectTimeout = 5000
             readTimeout = 5000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; Mini-SWG/1.0)")
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         }
 
         return try {
-            conn.connect()
-            val cert = conn.serverCertificates.firstOrNull() as? X509Certificate
+            // Query responseCode first so the TLS handshake completes and serverCertificates
+            // remain accessible even when a bank/WAF responds HTTP 403/401/429.
+            val statusCode = conn.responseCode
+            val cert = runCatching { conn.serverCertificates.firstOrNull() as? X509Certificate }.getOrNull()
             val sslInfo = if (cert != null) {
                 val daysLeft = TimeUnit.MILLISECONDS.toDays(cert.notAfter.time - System.currentTimeMillis()).toInt()
                 val issuer = cert.issuerX500Principal.name
@@ -565,11 +572,11 @@ object ReputationEngine {
                     signatureAlgorithm = cert.sigAlgName
                 )
             } else {
-                SslInfo(valid = false, error = "No X.509 certificate returned")
+                null
             }
 
             val contentType = conn.contentType ?: ""
-            val contentInfo = if (contentType.contains("text/html", ignoreCase = true)) {
+            val contentInfo = if (statusCode in 200..299 && contentType.contains("text/html", ignoreCase = true)) {
                 val html = BufferedReader(InputStreamReader(conn.inputStream)).use { reader ->
                     val sb = StringBuilder()
                     val buf = CharArray(8192)
@@ -587,18 +594,31 @@ object ReputationEngine {
                 null
             }
             sslInfo to contentInfo
-        } catch (e: Exception) {
-            SslInfo(valid = false, error = e.message ?: "TLS connection failed") to null
+        } catch (e: SSLException) {
+            SslInfo(valid = false, error = e.message ?: "TLS handshake failed") to null
+        } catch (e: CertificateException) {
+            SslInfo(valid = false, error = e.message ?: "Invalid TLS certificate") to null
+        } catch (_: Exception) {
+            // Timeouts, captive portals, or non-TLS socket resets should not falsely mark SSL invalid
+            null to null
         } finally {
             conn.disconnect()
         }
     }
 
     fun analyzeHtmlContent(html: String): ContentInfo {
-        val lower = html.lowercase()
-        val foundBrands = brandKeywords.filter { lower.contains(it) }
-        val foundJs = suspiciousJsPatterns.filter { it.second.containsMatchIn(html) }.map { it.first }
         val title = titleRegex.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val headings = headingRegex.findAll(html).map { it.groupValues[1].trim() }.take(5).joinToString(" ")
+        val identitySurface = "$title $headings".trim()
+
+        // Match brands ONLY in page title/headings using whole-word boundaries so footer
+        // social badges or "Sign in with Google" OAuth links never trigger false impersonation.
+        val foundBrands = if (identitySurface.isNotBlank()) {
+            brandKeywords.filter { TrustedDomains.containsWholeBrand(identitySurface, it) }
+        } else {
+            emptyList()
+        }
+        val foundJs = suspiciousJsPatterns.filter { it.second.containsMatchIn(html) }.map { it.first }
         val dlp = DlpScanner.scan(html)
         return ContentInfo(
             hasLoginForm = loginFormRegex.containsMatchIn(html),
@@ -650,37 +670,33 @@ object ReputationEngine {
         }
 
         if (isWhitelisted) {
-            factors.add(ReputationFactor("whitelist", 50.0, 0.0, "Domain is on local whitelist"))
+            factors.add(ReputationFactor("whitelist", 50.0, 0.0, "Trusted or user-whitelisted domain"))
             return 0.0 to factors
         }
 
-        // 2. Domain Age (weight 20)
+        // 2. Domain Age (weight 20 — only scored when RDAP provides age; missing RDAP on ccTLDs is neutral)
         if (whoisInfo?.domainAgeDays != null) {
             val age = whoisInfo.domainAgeDays
             val s = when {
-                age < 1 -> 100.0
-                age < 7 -> 80.0
-                age < 30 -> 60.0
-                age < 90 -> 30.0
-                age < 365 -> 15.0
+                age < 1 -> 95.0
+                age < 7 -> 75.0
+                age < 30 -> 50.0
+                age < 90 -> 25.0
+                age < 365 -> 10.0
                 else -> 5.0
             }
             factors.add(ReputationFactor("domain_age", 20.0, s, "Domain age: $age days"))
             weightedSum += s * 20.0
             totalWeight += 20.0
-        } else if (usedNetwork) {
-            factors.add(ReputationFactor("domain_age", 15.0, 70.0, "WHOIS/RDAP unavailable"))
-            weightedSum += 70.0 * 15.0
-            totalWeight += 15.0
         }
 
         // 3. SSL Certificate (weight 15)
         if (sslInfo != null) {
             val (s, desc) = if (sslInfo.valid) {
-                var base = if (sslInfo.isLetsEncrypt) 10.0 else 5.0
-                var label = if (sslInfo.isLetsEncrypt) "Let's Encrypt" else "Valid commercial certificate"
+                var base = if (sslInfo.isLetsEncrypt) 5.0 else 5.0
+                var label = if (sslInfo.isLetsEncrypt) "Valid Let's Encrypt certificate" else "Valid commercial certificate"
                 if (sslInfo.daysUntilExpiry < 14) {
-                    base = 50.0
+                    base = 45.0
                     label = "Expiring soon (${sslInfo.daysUntilExpiry}d)"
                 }
                 if (sslInfo.keySize in 1..2047) {
@@ -693,23 +709,23 @@ object ReputationEngine {
             } else if (sslInfo.daysUntilExpiry < 0 && sslInfo.issuer.isNotEmpty()) {
                 80.0 to "Certificate expired"
             } else {
-                80.0 to (sslInfo.error ?: "No valid SSL")
+                80.0 to (sslInfo.error ?: "Invalid SSL/TLS certificate")
             }
             factors.add(ReputationFactor("ssl_certificate", 15.0, s, desc))
             weightedSum += s * 15.0
             totalWeight += 15.0
         }
 
-        // 4. DNS Configuration (weight 15)
+        // 4. DNS Configuration (weight 15 — calibrated so web-only sites without email aren't over-penalized)
         if (dnsInfo != null) {
             var s = 0.0
             val descs = mutableListOf<String>()
-            if (!dnsInfo.hasMX) { s += 20.0; descs.add("no MX") }
-            if (!dnsInfo.hasSPF) { s += 15.0; descs.add("no SPF") }
-            if (!dnsInfo.hasDMARC) { s += 15.0; descs.add("no DMARC") }
-            if (dnsInfo.nameservers.size < 2) { s += 15.0; descs.add("single NS") }
-            if (dnsInfo.fastFlux) { s += 50.0; descs.add("fast flux") }
-            if (dnsInfo.isCnameToCloud) { s -= 10.0; descs.add("cloud: ${dnsInfo.cloudProvider}") }
+            if (!dnsInfo.hasMX) { s += 8.0; descs.add("no MX") }
+            if (!dnsInfo.hasSPF) { s += 8.0; descs.add("no SPF") }
+            if (!dnsInfo.hasDMARC) { s += 8.0; descs.add("no DMARC") }
+            if (dnsInfo.nameservers.size == 1) { s += 10.0; descs.add("single NS") }
+            if (dnsInfo.fastFlux) { s += 60.0; descs.add("fast flux") }
+            if (dnsInfo.isCnameToCloud) { s -= 8.0; descs.add("cloud: ${dnsInfo.cloudProvider}") }
             s = max(0.0, min(s, 100.0))
             val desc = descs.joinToString("; ").ifBlank { "DNS normal" }
             factors.add(ReputationFactor("dns_configuration", 15.0, s, desc))
@@ -721,29 +737,28 @@ object ReputationEngine {
         if (contentInfo != null) {
             var s = 0.0
             val descs = mutableListOf<String>()
-            if (contentInfo.hasLoginForm && contentInfo.hasPasswordField) {
-                s += 40.0
+            val hasAuthInputs = contentInfo.hasLoginForm && contentInfo.hasPasswordField
+            if (hasAuthInputs) {
+                s += 15.0
                 descs.add("login form")
             }
             if (contentInfo.brandKeywords.isNotEmpty()) {
-                s += contentInfo.brandKeywords.size * 15.0
-                descs.add("brands: ${contentInfo.brandKeywords.take(4).joinToString(", ")}")
-                val domLower = domain.lowercase()
-                for (brand in contentInfo.brandKeywords) {
-                    val legit = legitimateDomains[brand] ?: emptySet()
-                    if (!domLower.contains(brand) && legit.none { domLower == it || domLower.endsWith(".$it") }) {
-                        s += 25.0
-                        descs.add("brand '$brand' mismatch")
-                    }
+                val mismatchedBrands = contentInfo.brandKeywords.filter { brand ->
+                    !TrustedDomains.isLegitimateBrandDomain(brand, domain)
+                }
+                if (mismatchedBrands.isNotEmpty()) {
+                    val penalty = if (hasAuthInputs || contentInfo.hasPasswordField) 60.0 else 35.0
+                    s += penalty
+                    descs.add("title/heading brand mismatch: ${mismatchedBrands.take(3).joinToString(", ")}")
                 }
             }
-            if (contentInfo.iframeCount > 3) {
-                s += 20.0
-                descs.add("excessive iframes (${contentInfo.iframeCount})")
+            if (contentInfo.iframeCount > 6) {
+                s += 15.0
+                descs.add("many iframes (${contentInfo.iframeCount})")
             }
             if (contentInfo.suspiciousPatterns.isNotEmpty()) {
-                s += contentInfo.suspiciousPatterns.size * 10.0
-                descs.add("suspicious JS: ${contentInfo.suspiciousPatterns.size}")
+                s += contentInfo.suspiciousPatterns.size * 25.0
+                descs.add("obfuscated/hidden JS: ${contentInfo.suspiciousPatterns.joinToString(", ")}")
             }
             s = min(s, 100.0)
             val desc = descs.joinToString("; ").ifBlank { "Content normal" }
@@ -752,18 +767,18 @@ object ReputationEngine {
             totalWeight += 20.0
         }
 
-        // 6. WHOIS Privacy (weight 10)
+        // 6. WHOIS Privacy (weight 5 — GDPR makes WHOIS privacy standard on legitimate domains)
         if (whoisInfo?.privacyProtected == true) {
-            factors.add(ReputationFactor("whois_privacy", 10.0, 30.0, "WHOIS privacy protection enabled"))
-            weightedSum += 30.0 * 10.0
-            totalWeight += 10.0
+            factors.add(ReputationFactor("whois_privacy", 5.0, 15.0, "WHOIS privacy protection enabled"))
+            weightedSum += 15.0 * 5.0
+            totalWeight += 5.0
         }
 
-        // 7. Disposable Registrar (weight 5)
+        // 7. Common Registrar (weight 5)
         if (!whoisInfo?.registrar.isNullOrBlank()) {
             val reg = whoisInfo!!.registrar.lowercase()
             if (disposableRegistrars.any { reg.contains(it) }) {
-                factors.add(ReputationFactor("registrar", 5.0, 10.0, "Common disposable registrar (${whoisInfo.registrar})"))
+                factors.add(ReputationFactor("registrar", 5.0, 10.0, "Common retail registrar (${whoisInfo.registrar})"))
                 weightedSum += 10.0 * 5.0
                 totalWeight += 5.0
             }
@@ -781,3 +796,4 @@ object ReputationEngine {
         else -> "clean"
     }
 }
+

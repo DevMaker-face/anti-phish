@@ -72,10 +72,30 @@ class ThreatFeedSyncJobService : JobService() {
                     shouldRetry = true
                 }
 
-                if (AutonomousThreatCache.loadSettings(applicationContext).enablePublicSpamPhoneFeeds) {
+                val settings = AutonomousThreatCache.loadSettings(applicationContext)
+                if (settings.enablePublicSpamPhoneFeeds) {
                     val spamResult = runCatching { PublicSpamPhoneFeedClient.fetchAllPublicFeeds() }.getOrNull()
                     if (spamResult != null && spamResult.numbers.isNotEmpty()) {
                         AutonomousThreatCache.savePublicSpamNumbers(applicationContext, spamResult.numbers)
+                    }
+                }
+
+                if (settings.autoCheckOtaUpdates) {
+                    val otaResult = runCatching {
+                        OtaUpdateManager.checkBothSources(
+                            githubRepo = settings.otaGithubRepo,
+                            driveUrl = settings.otaDriveUrl
+                        )
+                    }.getOrNull()
+                    val newer = otaResult?.availableUpdate
+                    if (newer != null) {
+                        AutonomousThreatCache.saveCachedOtaRelease(applicationContext, newer)
+                        if (AutonomousThreatCache.getLastNotifiedOtaKey(applicationContext) != newer.uniqueVersionKey) {
+                            AutonomousThreatCache.setLastNotifiedOtaKey(applicationContext, newer.uniqueVersionKey)
+                            ThreatNotificationHelper.notifyOtaUpdate(applicationContext, newer)
+                        }
+                    } else if (otaResult != null && (otaResult.checkedGitHub || otaResult.checkedDrive) && otaResult.errorMessage == null) {
+                        AutonomousThreatCache.saveCachedOtaRelease(applicationContext, null)
                     }
                 }
             }.onFailure {

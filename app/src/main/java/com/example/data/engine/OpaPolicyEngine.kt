@@ -51,14 +51,14 @@ object OpaPolicyEngine {
         deviceHealthy: Boolean = true,
         mfaStrong: Boolean = true,
         networkTrusted: Boolean = true,
-        category: String = ""
+        category: String = "",
+        isTrustedWhitelist: Boolean = false
     ): PolicyDecision {
-        val isVerified = verifiedServices.contains(domain.lowercase())
+        val isVerified = isTrustedWhitelist || verifiedServices.contains(domain.lowercase()) || TrustedDomains.isTrustedPlatform(domain)
         val isAllowedCat = allowedCategories.contains(category.lowercase())
         val isAlwaysIsolate = isolateCategories.contains(category.lowercase())
         val ageDays = whoisInfo?.domainAgeDays
 
-        // 1. DENY RULES
         if (!blocklistSource.isNullOrBlank()) {
             return PolicyDecision(
                 action = "deny",
@@ -68,24 +68,7 @@ object OpaPolicyEngine {
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (reputationScore >= 80.0) {
-            return PolicyDecision(
-                action = "deny",
-                reason = "Critical reputation score: ${reputationScore.roundToInt()} (risk: $riskLevel)",
-                isVerifiedService = isVerified,
-                isAllowedCategory = isAllowedCat,
-                isAlwaysIsolate = isAlwaysIsolate
-            )
-        }
-        if (reputationScore >= 70.0 && !deviceHealthy) {
-            return PolicyDecision(
-                action = "deny",
-                reason = "High reputation score: ${reputationScore.roundToInt()} on unhealthy device",
-                isVerifiedService = isVerified,
-                isAllowedCategory = isAllowedCat,
-                isAlwaysIsolate = isAlwaysIsolate
-            )
-        }
+
         if (sslInfo != null && sslInfo.error == null && !sslInfo.valid) {
             return PolicyDecision(
                 action = "deny",
@@ -95,40 +78,74 @@ object OpaPolicyEngine {
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (contentInfo != null && contentInfo.hasLoginForm && reputationScore >= 60.0) {
+
+        if (isVerified) {
+            return PolicyDecision(
+                action = "allow",
+                reason = "Verified trusted platform: $domain",
+                isVerifiedService = true,
+                isAllowedCategory = isAllowedCat,
+                isAlwaysIsolate = false
+            )
+        }
+
+        val hasBrandMismatch = contentInfo?.brandKeywords?.any { brand ->
+            !TrustedDomains.isLegitimateBrandDomain(brand, domain)
+        } == true
+
+        // 1. DENY RULES
+        if (reputationScore >= 80.0) {
+            return PolicyDecision(
+                action = "deny",
+                reason = "Critical reputation score: ${reputationScore.roundToInt()} (risk: $riskLevel)",
+                isVerifiedService = false,
+                isAllowedCategory = isAllowedCat,
+                isAlwaysIsolate = isAlwaysIsolate
+            )
+        }
+        if (reputationScore >= 70.0 && !deviceHealthy) {
+            return PolicyDecision(
+                action = "deny",
+                reason = "High reputation score: ${reputationScore.roundToInt()} on unhealthy device",
+                isVerifiedService = false,
+                isAllowedCategory = isAllowedCat,
+                isAlwaysIsolate = isAlwaysIsolate
+            )
+        }
+        if (contentInfo != null && (contentInfo.hasLoginForm || contentInfo.hasPasswordField) && reputationScore >= 60.0) {
             return PolicyDecision(
                 action = "deny",
                 reason = "Login form on high-risk domain",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (contentInfo != null && contentInfo.brandKeywords.isNotEmpty() && ageDays != null && ageDays < 30) {
+        if (contentInfo != null && hasBrandMismatch && (contentInfo.hasLoginForm || contentInfo.hasPasswordField) && ageDays != null && ageDays < 30) {
             return PolicyDecision(
                 action = "deny",
-                reason = "Brand impersonation on newly registered domain",
-                isVerifiedService = isVerified,
+                reason = "Brand impersonation with credential input on newly registered domain",
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (contentInfo != null && contentInfo.suspiciousPatterns.size >= 3) {
+        if (contentInfo != null && contentInfo.suspiciousPatterns.size >= 3 && reputationScore >= 50.0) {
             return PolicyDecision(
                 action = "deny",
-                reason = "Multiple suspicious JavaScript patterns detected",
-                isVerifiedService = isVerified,
+                reason = "Multiple obfuscated JavaScript patterns detected",
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
 
         // 2. ISOLATE RULES
-        if (reputationScore in 50.0..69.99) {
+        if (reputationScore in 50.0..79.99) {
             return PolicyDecision(
                 action = "isolate",
                 reason = "Medium-high reputation score: ${reputationScore.roundToInt()} - isolating",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
@@ -137,25 +154,25 @@ object OpaPolicyEngine {
             return PolicyDecision(
                 action = "isolate",
                 reason = "Medium reputation on unhealthy device: ${reputationScore.roundToInt()}",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (ageDays != null && ageDays < 7) {
+        if (ageDays != null && ageDays < 7 && (reputationScore >= 35.0 || contentInfo?.hasPasswordField == true)) {
             return PolicyDecision(
                 action = "isolate",
-                reason = "Very newly registered domain (< 7 days)",
-                isVerifiedService = isVerified,
+                reason = "Very newly registered domain (< 7 days) with risk indicators",
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (contentInfo != null && contentInfo.hasLoginForm && reputationScore >= 30.0) {
+        if (contentInfo != null && contentInfo.hasLoginForm && reputationScore >= 40.0) {
             return PolicyDecision(
                 action = "isolate",
                 reason = "Login form on suspicious domain",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
@@ -166,56 +183,46 @@ object OpaPolicyEngine {
             return PolicyDecision(
                 action = "challenge",
                 reason = "Medium reputation with weak MFA - require step-up auth",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (!networkTrusted && reputationScore >= 20.0) {
+        if (!networkTrusted && reputationScore >= 25.0) {
             return PolicyDecision(
                 action = "challenge",
                 reason = "Untrusted network with suspicious domain",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
 
         // 4. WARN RULES
-        if (reputationScore in 20.0..29.99) {
+        if (reputationScore in 25.0..49.99) {
             return PolicyDecision(
                 action = "warn",
                 reason = "Low-medium reputation score: ${reputationScore.roundToInt()}",
-                isVerifiedService = isVerified,
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
-        if (whoisInfo?.privacyProtected == true && ageDays != null && ageDays < 90) {
+        if (ageDays != null && ageDays < 7) {
             return PolicyDecision(
                 action = "warn",
-                reason = "WHOIS privacy protection on young domain",
-                isVerifiedService = isVerified,
-                isAllowedCategory = isAllowedCat,
-                isAlwaysIsolate = isAlwaysIsolate
-            )
-        }
-        if (sslInfo?.valid == true && sslInfo.isLetsEncrypt && ageDays != null && ageDays < 30) {
-            return PolicyDecision(
-                action = "warn",
-                reason = "Let's Encrypt cert on young domain",
-                isVerifiedService = isVerified,
+                reason = "Very newly registered domain (< 7 days)",
+                isVerifiedService = false,
                 isAllowedCategory = isAllowedCat,
                 isAlwaysIsolate = isAlwaysIsolate
             )
         }
 
         // 5. DEFAULT ALLOW
-        val reason = if (isVerified) "Verified service: $domain" else "default-allow"
         return PolicyDecision(
             action = "allow",
-            reason = reason,
-            isVerifiedService = isVerified,
+            reason = "default-allow",
+            isVerifiedService = false,
             isAllowedCategory = isAllowedCat,
             isAlwaysIsolate = isAlwaysIsolate
         )

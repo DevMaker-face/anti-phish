@@ -94,7 +94,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
 import com.example.data.autonomous.AutonomousThreatCache
+import com.example.data.autonomous.OtaUpdateManager
 import com.example.data.autonomous.ThreatFeedSyncJobService
 import com.example.data.autonomous.ThreatNotificationHelper
 import com.example.data.i18n.AppLanguage
@@ -297,6 +304,10 @@ private fun MiniSwgApp(
                 navigateTo(AppDestination.FRAUD_NUMBERS)
                 onIncomingDestinationConsumed()
             }
+            "ota_update" -> {
+                viewModel.openOtaDialogIfAvailable()
+                onIncomingDestinationConsumed()
+            }
         }
     }
 
@@ -381,7 +392,7 @@ private fun MiniSwgApp(
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = stringResource(R.string.app_version),
+                                        text = "v${BuildConfig.VERSION_NAME}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = swg.mutedText
                                     )
@@ -587,7 +598,8 @@ private fun MiniSwgApp(
                                         state = state,
                                         onSyncFeeds = { viewModel.syncAllFeeds() },
                                         onRefreshZeroDays = { viewModel.refreshZeroDays() },
-                                        onClearThreats = { viewModel.clearThreats() }
+                                        onClearThreats = { viewModel.clearThreats() },
+                                        onTrustEvent = { viewModel.trustFromThreatEvent(it) }
                                     )
                                 }
                                 composable(AppDestination.FRAUD_NUMBERS.route) {
@@ -611,6 +623,9 @@ private fun MiniSwgApp(
                                         onUpdateAutonomousSettings = { viewModel.updateAutonomousSettings(it) },
                                         onRefreshAutonomousStatus = { viewModel.refreshAutonomousStatus() },
                                         onSyncPublicSpam = { viewModel.syncPublicSpamPhoneFeeds() },
+                                        onSaveOtaSources = { gh, drv, auto -> viewModel.saveOtaSources(gh, drv, auto) },
+                                        onCheckOtaNow = { viewModel.checkOtaUpdates(silent = false) },
+                                        onOpenOtaDialog = { viewModel.openOtaDialogIfAvailable() },
                                         onToast = { localToast = it }
                                     )
                                 }
@@ -666,6 +681,88 @@ private fun MiniSwgApp(
                 navigateTo(AppDestination.FRAUD_NUMBERS)
             },
             onDismiss = { viewModel.dismissSmsDialog() }
+        )
+    }
+
+    if (state.showOtaDialog && state.availableOtaRelease != null) {
+        val release = state.availableOtaRelease
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissOtaDialog() },
+            title = { Text(stringResource(R.string.ota_dialog_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) → ${release.formattedVersion}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Origen: ${release.source.displayName}" +
+                            if (release.publishedAt.isNotBlank()) " · ${release.publishedAt.take(10)}" else "",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (release.changelog.isNotBlank()) {
+                        Text(
+                            text = release.changelog,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (release.sha256.isNotBlank()) {
+                        Text(
+                            text = "SHA-256: ${release.sha256}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val started = OtaUpdateManager.startDownloadOrOpen(context, release)
+                        viewModel.dismissOtaDialog()
+                        localToast = ToastMessage(
+                            title = if (started) "Descarga iniciada" else "No se pudo abrir",
+                            message = if (started) "Revisa el panel de descargas para instalar ${release.formattedVersion}" else "Verifica el enlace OTA configurado",
+                            type = if (started) "success" else "warning"
+                        )
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("ota_download_confirm_button")
+                ) {
+                    Text(stringResource(R.string.ota_download_btn))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (release.releasePageUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                OtaUpdateManager.openReleasePage(context, release)
+                                viewModel.dismissOtaDialog()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("ota_open_source_button")
+                        ) {
+                            Text(stringResource(R.string.ota_open_source_btn))
+                        }
+                    }
+                    TextButton(
+                        onClick = { viewModel.dismissOtaDialog() },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("ota_dismiss_button")
+                    ) {
+                        Text(stringResource(R.string.ota_later_btn))
+                    }
+                }
+            }
         )
     }
 

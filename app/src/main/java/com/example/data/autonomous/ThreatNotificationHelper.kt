@@ -19,12 +19,14 @@ object ThreatNotificationHelper {
 
     const val CHANNEL_ID = "miniswg_threats_channel"
     const val QUICK_REPORT_CHANNEL_ID = "miniswg_quick_report_channel"
+    const val OTA_CHANNEL_ID = "miniswg_ota_updates_channel"
     const val EXTRA_OPEN_DESTINATION = "extra_open_destination"
     const val EXTRA_REPORT_PHONE = "extra_report_phone"
     const val EXTRA_REPORT_STIR = "extra_report_stir"
 
     private const val NOTIFICATION_ID_BASE = 4100
     private const val QUICK_REPORT_ID_BASE = 6200
+    private const val OTA_NOTIFICATION_ID = 7101
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -50,6 +52,17 @@ object ThreatNotificationHelper {
                     enableVibration(false)
                 }
                 manager.createNotificationChannel(quickChannel)
+            }
+            if (manager.getNotificationChannel(OTA_CHANNEL_ID) == null) {
+                val otaChannel = NotificationChannel(
+                    OTA_CHANNEL_ID,
+                    context.getString(R.string.ota_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = context.getString(R.string.ota_channel_desc)
+                    enableVibration(false)
+                }
+                manager.createNotificationChannel(otaChannel)
             }
         }
     }
@@ -126,6 +139,47 @@ object ThreatNotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(requestCode, notification)
+        }
+    }
+
+    fun notifyOtaUpdate(
+        context: Context,
+        release: OtaReleaseInfo
+    ) {
+        ensureChannel(context)
+        if (!AutonomousThreatCache.areNotificationsAllowed(context)) return
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_DESTINATION, "ota_update")
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            OTA_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = context.getString(R.string.ota_notif_title, release.formattedVersion)
+        val body = context.getString(
+            R.string.ota_notif_body,
+            release.source.displayName,
+            com.example.BuildConfig.VERSION_NAME,
+            release.formattedVersion
+        )
+
+        val notification = NotificationCompat.Builder(context, OTA_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(OTA_NOTIFICATION_ID, notification)
         }
     }
 }

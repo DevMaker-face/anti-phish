@@ -346,11 +346,13 @@ class MiniSwgDnsVpnService : VpnService() {
             )
         }
 
-        val blockedSource = if (domain.isNotBlank()) {
+        val isTrusted = domain.isNotBlank() && AutonomousThreatCache.isDomainTrusted(this, domain)
+
+        val blockedSource = if (domain.isNotBlank() && !isTrusted) {
             AutonomousThreatCache.findBlockedDomainSource(this, domain)
         } else null
 
-        val zeroDayReason = if (blockedSource == null && settings.dnsHeuristicBlocking && domain.isNotBlank()) {
+        val zeroDayReason = if (!isTrusted && blockedSource == null && settings.dnsHeuristicBlocking && domain.isNotBlank()) {
             AutonomousThreatCache.checkZeroDayPhishingDomain(domain)
         } else null
 

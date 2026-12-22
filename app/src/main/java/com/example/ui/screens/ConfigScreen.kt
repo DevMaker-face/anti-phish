@@ -28,7 +28,9 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.autonomous.AutonomousSettings
 import com.example.data.autonomous.AutonomousThreatCache
@@ -86,6 +89,9 @@ fun ConfigScreen(
     onUpdateAutonomousSettings: (AutonomousSettings) -> Unit,
     onRefreshAutonomousStatus: () -> Unit,
     onSyncPublicSpam: () -> Unit,
+    onSaveOtaSources: (githubRepo: String, driveUrl: String, autoCheck: Boolean) -> Unit,
+    onCheckOtaNow: () -> Unit,
+    onOpenOtaDialog: () -> Unit,
     onToast: (ToastMessage) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -112,6 +118,14 @@ fun ConfigScreen(
     var tlsStrict by rememberSaveable { mutableStateOf(state.settings.tls.strictCertCheck) }
     var tlsPinning by rememberSaveable { mutableStateOf(state.settings.tls.pinningExceptions.joinToString("\n")) }
 
+    var otaAutoCheck by rememberSaveable { mutableStateOf(state.autonomousSettings.autoCheckOtaUpdates) }
+    var otaGithubRepo by rememberSaveable {
+        mutableStateOf(state.autonomousSettings.otaGithubRepo.ifBlank { BuildConfig.DEFAULT_OTA_GITHUB_REPO })
+    }
+    var otaDriveUrl by rememberSaveable {
+        mutableStateOf(state.autonomousSettings.otaDriveUrl.ifBlank { BuildConfig.DEFAULT_OTA_DRIVE_URL })
+    }
+
     LaunchedEffect(state.settings) {
         dnsEnabled = state.settings.dns.enabled
         dnsUpstream = state.settings.dns.upstreamDns.joinToString("\n")
@@ -119,6 +133,16 @@ fun ConfigScreen(
         dnsWhitelist = state.settings.dns.whitelist.joinToString("\n")
         tlsStrict = state.settings.tls.strictCertCheck
         tlsPinning = state.settings.tls.pinningExceptions.joinToString("\n")
+    }
+
+    LaunchedEffect(state.autonomousSettings.otaGithubRepo, state.autonomousSettings.otaDriveUrl, state.autonomousSettings.autoCheckOtaUpdates) {
+        otaAutoCheck = state.autonomousSettings.autoCheckOtaUpdates
+        if (state.autonomousSettings.otaGithubRepo.isNotBlank()) {
+            otaGithubRepo = state.autonomousSettings.otaGithubRepo
+        }
+        if (state.autonomousSettings.otaDriveUrl.isNotBlank()) {
+            otaDriveUrl = state.autonomousSettings.otaDriveUrl
+        }
     }
 
     LazyColumn(
@@ -220,6 +244,163 @@ fun ConfigScreen(
                         onSyncPublicSpam = onSyncPublicSpam,
                         isSyncingPublicSpam = state.isSyncingPublicSpam
                     )
+
+                    SwgCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.ota_card_title),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Versión instalada: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                state.availableOtaRelease?.let { update ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = swg.infoBg,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clickable { onOpenOtaDialog() }
+                                            .testTag("ota_available_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = update.formattedVersion,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = swg.info
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = swg.border)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.ota_auto_check_title),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ota_auto_check_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = otaAutoCheck,
+                                    onCheckedChange = { checked ->
+                                        otaAutoCheck = checked
+                                        onSaveOtaSources(otaGithubRepo, otaDriveUrl, checked)
+                                    },
+                                    modifier = Modifier.testTag("toggle_auto_ota_updates")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = otaGithubRepo,
+                                onValueChange = { otaGithubRepo = it },
+                                label = { Text(stringResource(R.string.ota_github_repo_label)) },
+                                placeholder = { Text("inse-eirl/mini-swg") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ota_github_repo_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+
+                            OutlinedTextField(
+                                value = otaDriveUrl,
+                                onValueChange = { otaDriveUrl = it },
+                                label = { Text(stringResource(R.string.ota_drive_url_label)) },
+                                placeholder = { Text("https://drive.google.com/file/d/.../view") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ota_drive_url_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onSaveOtaSources(otaGithubRepo, otaDriveUrl, otaAutoCheck) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("save_ota_sources_button"),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(stringResource(R.string.ota_save_sources_btn))
+                                }
+                                Button(
+                                    onClick = onCheckOtaNow,
+                                    enabled = !state.isCheckingOta,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("check_ota_now_button"),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    if (state.isCheckingOta) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(stringResource(R.string.ota_checking_btn))
+                                    } else {
+                                        Text(stringResource(R.string.ota_check_now_btn))
+                                    }
+                                }
+                            }
+
+                            state.otaCheckResult?.let { res ->
+                                val statusText = when {
+                                    res.availableUpdate != null ->
+                                        "Disponible: ${res.availableUpdate.formattedVersion} en ${res.availableUpdate.source.displayName}"
+                                    !res.errorMessage.isNullOrBlank() -> res.errorMessage
+                                    else -> "Sin novedades · GitHub: ${res.githubLatest?.formattedVersion ?: "—"} · Drive: ${res.driveLatest?.formattedVersion ?: "—"}"
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (res.availableUpdate != null) swg.info else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

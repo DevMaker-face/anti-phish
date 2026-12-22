@@ -5,6 +5,26 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+val versionPropsFile = rootProject.file("version.properties")
+val versionPropsMap: Map<String, String> = if (versionPropsFile.exists()) {
+    versionPropsFile.readLines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("!") && it.contains("=") }
+        .associate { line ->
+            val idx = line.indexOf('=')
+            line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+        }
+} else {
+    emptyMap()
+}
+val appVersionCode = versionPropsMap["VERSION_CODE"]?.toIntOrNull() ?: 2
+val appVersionName = versionPropsMap["VERSION_NAME"]?.takeIf { it.isNotEmpty() } ?: "1.2.0"
+val defaultOtaGithubRepo = versionPropsMap["OTA_GITHUB_REPO"].orEmpty()
+val defaultOtaDriveUrl = versionPropsMap["OTA_DRIVE_URL"].orEmpty()
+
+fun String.toBuildConfigLiteral(): String =
+    "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "com.example"
     compileSdk = 36
@@ -13,8 +33,11 @@ android {
         applicationId = "com.inse_eirl.miniswg.qtvxkh"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+
+        buildConfigField("String", "DEFAULT_OTA_GITHUB_REPO", defaultOtaGithubRepo.toBuildConfigLiteral())
+        buildConfigField("String", "DEFAULT_OTA_DRIVE_URL", defaultOtaDriveUrl.toBuildConfigLiteral())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -83,4 +106,6 @@ dependencies {
     implementation(libs.googleid)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
