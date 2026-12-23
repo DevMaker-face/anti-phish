@@ -16,6 +16,7 @@ import com.example.data.autonomous.ThreatNotificationHelper
 import com.example.data.engine.EmailSpoofingAnalyzer
 import com.example.data.engine.ReputationEngine
 import com.example.data.engine.SmishingAnalyzer
+import com.example.data.engine.ThreatDeduplicator
 import com.example.data.model.AppSettings
 import com.example.data.model.DashboardStats
 import com.example.data.model.DnsConfig
@@ -42,6 +43,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -177,21 +180,21 @@ class MiniSwgViewModel @JvmOverloads constructor(
                 blocklistCache.putAll(cachedDomains)
             }
 
-            // Merge any background detections captured while app was closed
+            // Merge any background detections captured while app was closed using deterministic deduplication
             val drained = AutonomousThreatCache.drainPendingEvents(ctx)
-            val mergedThreats = if (drained.isNotEmpty()) {
-                val combined = (drained + savedThreats).distinctBy { it.id }.take(200)
+            val combined = ThreatDeduplicator.deduplicateThreatList(drained + savedThreats).take(200)
+            val mergedThreats = if (combined.isNotEmpty()) {
                 store.saveThreats(combined)
-                localTotalScans = tScans + drained.size
-                localBlocked = tBlocked + drained.count { it.action == "blocked" || it.action == "denied" }
-                localThreats = tThreats + drained.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
+                localTotalScans = maxOf(tScans, combined.size)
+                localBlocked = combined.count { it.action == "blocked" || it.action == "denied" }
+                localThreats = combined.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
                 store.saveCounters(localTotalScans, localBlocked, localThreats)
                 combined
             } else {
                 localTotalScans = tScans
                 localBlocked = tBlocked
                 localThreats = tThreats
-                savedThreats
+                emptyList()
             }
             localBlocklistCount = maxOf(blCount, blocklistCache.size)
 
@@ -342,10 +345,10 @@ class MiniSwgViewModel @JvmOverloads constructor(
         val autoSettings = AutonomousThreatCache.loadSettings(ctx)
         if (drained.isNotEmpty()) {
             viewModelScope.launch {
-                val merged = (drained + _uiState.value.threats).distinctBy { it.id }.take(200)
-                localTotalScans += drained.size
-                localBlocked += drained.count { it.action == "blocked" || it.action == "denied" }
-                localThreats += drained.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
+                val merged = ThreatDeduplicator.deduplicateThreatList(drained + _uiState.value.threats).take(200)
+                localTotalScans = maxOf(localTotalScans, merged.size)
+                localBlocked = merged.count { it.action == "blocked" || it.action == "denied" }
+                localThreats = merged.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
                 store.saveThreats(merged)
                 store.saveCounters(localTotalScans, localBlocked, localThreats)
                 _uiState.update {
@@ -717,11 +720,7 @@ class MiniSwgViewModel @JvmOverloads constructor(
         source: String,
         reason: String
     ) {
-        localTotalScans += 1
-        if (action == "blocked" || action == "denied") localBlocked += 1
-        if (severity == "high" || severity == "critical" || severity == "medium") localThreats += 1
-
-        val event = ThreatEvent(
+        val incoming = ThreatEvent(
             id = UUID.randomUUID().toString(),
             timestampMillis = System.currentTimeMillis(),
             target = target,
@@ -732,10 +731,23 @@ class MiniSwgViewModel @JvmOverloads constructor(
             source = source,
             reason = reason
         )
-        val updated = (listOf(event) + _uiState.value.threats).take(200)
-        store.saveThreats(updated)
+        // Deduplicate using oldest-precedence rule: keeps earliest timestamp and provider attribution
+        val (updated, isNewUniqueThreat) = ThreatDeduplicator.mergeSingleEvent(_uiState.value.threats, incoming)
+        val capped = updated.take(200)
+
+        if (isNewUniqueThreat) {
+            localTotalScans += 1
+            if (action == "blocked" || action == "denied") localBlocked += 1
+            if (severity == "high" || severity == "critical" || severity == "medium") localThreats += 1
+        } else {
+            // Re-align counters with deduplicated state without phantom inflation
+            localBlocked = capped.count { it.action == "blocked" || it.action == "denied" }
+            localThreats = capped.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
+        }
+
+        store.saveThreats(capped)
         store.saveCounters(localTotalScans, localBlocked, localThreats)
-        _uiState.update { it.copy(threats = updated, stats = buildLocalStats(updated)) }
+        _uiState.update { it.copy(threats = capped, stats = buildLocalStats(capped)) }
     }
 
     fun trustFromThreatEvent(event: ThreatEvent) {
@@ -866,9 +878,12 @@ class MiniSwgViewModel @JvmOverloads constructor(
                 )
             }
             val currentFeeds = _uiState.value.feeds
+            val syncThrottle = Semaphore(3)
             val results = coroutineScope {
                 currentFeeds.map { feed ->
-                    async { MiniSwgNetworkClient.syncFeed(feed) }
+                    async {
+                        syncThrottle.withPermit { MiniSwgNetworkClient.syncFeed(feed) }
+                    }
                 }.map { it.await() }
             }
             var kevList: List<ZeroDayCve>? = null
@@ -880,7 +895,11 @@ class MiniSwgViewModel @JvmOverloads constructor(
             var totalAdded = 0
             val updatedFeeds = results.map { (feed, map) ->
                 if (map.isNotEmpty()) {
-                    blocklistCache.putAll(map)
+                    for ((domain, source) in map) {
+                        if (!blocklistCache.containsKey(domain)) {
+                            blocklistCache[domain] = source
+                        }
+                    }
                     totalAdded += map.size
                 }
                 feed

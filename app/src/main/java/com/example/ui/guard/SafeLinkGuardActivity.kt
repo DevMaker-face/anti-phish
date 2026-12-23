@@ -438,12 +438,16 @@ private fun SafeLinkGuardScreen(
                 var score = if (isTrusted) 0 else rep.score.toInt().coerceIn(0, 100)
                 if (zeroDayHit != null) score = maxOf(score, 85)
                 if (matchedDownloadExt != null) score = maxOf(score, 78)
+                if (prep.decodedObfuscatedIp != null) score = maxOf(score, 75)
                 if (insecureLogin) score = maxOf(score, 65)
+                if (prep.extractedOpenRedirectUrl != null && !isTrusted) score = maxOf(score, 60)
 
                 val reasons = buildList {
                     if (blockSource != null) add("Coincide con lista de phishing/malware: $blockSource")
                     if (zeroDayHit != null) add("Alerta Zero-Day: $zeroDayHit")
                     if (matchedDownloadExt != null) add("Descarga directa de archivo potencialmente peligroso ($matchedDownloadExt)")
+                    if (prep.decodedObfuscatedIp != null) add("Host con IP ofuscada (hex/decimal decodificada a ${prep.decodedObfuscatedIp})")
+                    if (prep.extractedOpenRedirectUrl != null) add("Redirección externa oculta en parámetros hacia: ${prep.finalDomain}")
                     if (insecureLogin) add("Conexión HTTP sin cifrar que solicita inicio de sesión o datos")
                     if (prep.wasShortened) add("Enlace acortado expandido hacia: ${prep.finalDomain}")
                     if (prep.removedTrackersCount > 0) add("Se eliminaron ${prep.removedTrackersCount} parámetro(s) de rastreo")

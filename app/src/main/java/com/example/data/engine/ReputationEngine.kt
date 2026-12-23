@@ -140,6 +140,24 @@ object ReputationEngine {
         }
     }
 
+    fun decodeObfuscatedIp(host: String): String? {
+        val clean = host.trim().lowercase().removePrefix("www.").trimEnd('.')
+        if (clean.isEmpty()) return null
+        val dwordVal: Long? = when {
+            clean.startsWith("0x") -> clean.drop(2).toLongOrNull(16)
+            clean.all { it.isDigit() } -> clean.toLongOrNull(10)
+            else -> null
+        }
+        if (dwordVal != null && dwordVal in 1L..4294967295L) {
+            val a = (dwordVal shr 24) and 0xFF
+            val b = (dwordVal shr 16) and 0xFF
+            val c = (dwordVal shr 8) and 0xFF
+            val d = dwordVal and 0xFF
+            return "$a.$b.$c.$d"
+        }
+        return null
+    }
+
     fun analyzeDomainLocalOnly(rawInput: String, whitelist: List<String> = emptyList()): Double {
         val domain = extractDomain(rawInput)
         if (domain.isBlank()) return 0.0
@@ -147,6 +165,8 @@ object ReputationEngine {
 
         var score = 0.0
         if (isIpAddress(domain)) score += 50.0
+        val obfuscatedIp = decodeObfuscatedIp(domain)
+        if (obfuscatedIp != null) score += 65.0
         if (domain.contains("xn--")) score += 45.0
         if (suspiciousTlds.any { domain.endsWith(it) }) score += 35.0
         val labels = domain.split('.').filter { it.isNotEmpty() }
@@ -181,6 +201,7 @@ object ReputationEngine {
 
     fun checkHeuristics(
         domain: String,
+        url: String = "",
         maxDepth: Int = 5,
         entropyThreshold: Double = 3.95,
         whitelist: List<String> = emptyList()
@@ -188,11 +209,49 @@ object ReputationEngine {
         if (TrustedDomains.isTrustedPlatform(domain, whitelist)) return emptyList()
 
         val hits = mutableListOf<String>()
+        val decodedIp = decodeObfuscatedIp(domain)
+        if (decodedIp != null) {
+            hits.add("Host con IP ofuscada (hex/decimal decodificada a $decodedIp)")
+        }
         if (domain.contains("xn--")) {
             hits.add("Punycode/IDN homograph indicator (xn--)")
         }
         suspiciousTlds.firstOrNull { domain.endsWith(it) }?.let { tld ->
             hits.add("Suspicious TLD detected: $tld")
+        }
+
+        // Dangerous executable / installer extensions in URL path (Android APK trojans / Windows droppers)
+        if (url.isNotBlank()) {
+            val path = url.substringBefore("?").lowercase()
+            val riskyExts = listOf(".apk", ".xapk", ".apks", ".dex", ".exe", ".scr", ".msi", ".bat", ".cmd", ".iso", ".zip")
+            val matchedExt = riskyExts.firstOrNull { path.endsWith(it) }
+            if (matchedExt != null) {
+                hits.add("Descarga directa de archivo potencialmente peligroso ($matchedExt)")
+            }
+            if (url.startsWith("http://", ignoreCase = true) &&
+                Regex("""/(?:login|signin|sign-in|auth|verify|password|checkout|wallet|pago)""").containsMatchIn(url)
+            ) {
+                hits.add("Conexión HTTP sin cifrar solicitando autenticación o pagos")
+            }
+        }
+
+        // Abuse of free tunnel proxies with brand/credential lures
+        val tunnelProviders = listOf("ngrok-free.app", "ngrok.io", "duckdns.org", "pages.dev", "workers.dev", "trycloudflare.com", "serveo.net", "loca.lt")
+        val matchedTunnel = tunnelProviders.firstOrNull { domain.endsWith(it) }
+        if (matchedTunnel != null) {
+            val prefix = domain.removeSuffix(matchedTunnel).trimEnd('.')
+            val brandOrLure = brandKeywords.any { prefix.contains(it) } ||
+                listOf("login", "verify", "secure", "auth", "pago", "banco", "soporte", "wallet").any { prefix.contains(it) }
+            if (brandOrLure) {
+                hits.add("Túnel/proxy gratuito ($matchedTunnel) con señuelo de marca o credenciales: $prefix")
+            }
+        }
+
+        // Spanish / Latin-American banking & government lures
+        val esLures = listOf("bizum", "dgt", "hacienda", "aeat", "correos", "sepa", "seguridadsocial", "seguridad-social")
+        val foundEsLure = esLures.firstOrNull { domain.contains(it) }
+        if (foundEsLure != null && !TrustedDomains.isLegitimateBrandDomain(foundEsLure, domain)) {
+            hits.add("Señuelo de entidad pública o bancaria ($foundEsLure) en dominio no verificado")
         }
 
         val labels = domain.split('.').filter { it.isNotEmpty() }
@@ -234,7 +293,7 @@ object ReputationEngine {
         val isWhitelisted = TrustedDomains.isTrustedPlatform(domain, whitelist)
 
         val blocklistSource = if (isWhitelisted) null else findBlocklistMatch(domain, blocklistMap)
-        val heuristicHits = checkHeuristics(domain, whitelist = whitelist)
+        val heuristicHits = checkHeuristics(domain, url = url, whitelist = whitelist)
         val entropy = domain.split('.').maxOfOrNull { shannonEntropy(it) } ?: 0.0
 
         var dnsInfo: DnsInfo? = null

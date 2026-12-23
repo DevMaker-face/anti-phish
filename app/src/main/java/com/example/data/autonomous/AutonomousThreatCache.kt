@@ -12,12 +12,20 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.data.engine.SmishingAnalyzer
+import com.example.data.engine.ThreatDeduplicator
 import com.example.data.engine.TrustedDomains
 import com.example.data.model.FraudNumberReport
 import com.example.data.model.ScamCategory
 import com.example.data.model.ThreatEvent
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 
 data class AutonomousSettings(
     val autoScanNotifications: Boolean = true,
@@ -101,6 +109,7 @@ object AutonomousThreatCache {
     private const val KEY_OTA_LAST_NOTIFIED_KEY = "ota_last_notified_key"
     private const val KEY_OTA_CACHED_RELEASE = "ota_cached_release_json"
 
+    private const val BLOCKLIST_FILE_NAME = "threat_domains.tsv"
     private const val MAX_CACHED_DOMAINS = 25_000
     private const val MAX_PUBLIC_SPAM_NUMBERS = 10_000
     private const val MAX_RECENT_CALLS = 30
@@ -126,8 +135,14 @@ object AutonomousThreatCache {
 
     private val lock = Any()
 
+    private fun appContext(context: Context): Context = context.applicationContext ?: context
+
     private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext(context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun getBlocklistFile(context: Context): File {
+        return appContext(context).filesDir.resolve(BLOCKLIST_FILE_NAME)
+    }
 
     fun loadSettings(context: Context): AutonomousSettings {
         val raw = prefs(context).getString(KEY_SETTINGS, null) ?: return AutonomousSettings()
@@ -332,6 +347,19 @@ object AutonomousThreatCache {
         if (clean in map) {
             val pruned = map.filterKeys { it != clean }
             synchronized(lock) { domainMemoryCache = pruned }
+            runCatching {
+                val file = getBlocklistFile(context)
+                val tmp = context.applicationContext.filesDir.resolve("$BLOCKLIST_FILE_NAME.tmp")
+                BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8)).use { writer ->
+                    for ((d, s) in pruned) {
+                        writer.write(d)
+                        writer.write('\t'.code)
+                        writer.write(s)
+                        writer.newLine()
+                    }
+                }
+                if (tmp.exists()) tmp.renameTo(file)
+            }
         }
         return clean
     }
@@ -405,39 +433,113 @@ object AutonomousThreatCache {
 
     fun saveBlocklistDomains(context: Context, map: Map<String, String>) {
         if (map.isEmpty()) return
-        val capped = LinkedHashMap<String, String>()
-        var count = 0
+        // Merge with existing snapshot: prioritize earliest discovery source (putIfAbsent)
+        val existing = getBlocklistSnapshot(context)
+        val merged = LinkedHashMap<String, String>(maxOf(existing.size + map.size, 64))
+        merged.putAll(existing)
         for ((domain, source) in map) {
             val clean = domain.trim().lowercase().trimEnd('.')
-            if (clean.isEmpty()) continue
-            if (TrustedDomains.isProtectedFromDomainBlocklist(clean)) continue
-            capped[clean] = source
+            if (clean.isEmpty() || TrustedDomains.isProtectedFromDomainBlocklist(clean)) continue
+            if (!merged.containsKey(clean)) {
+                merged[clean] = source
+            }
+        }
+
+        val capped = LinkedHashMap<String, String>(MAX_CACHED_DOMAINS)
+        var count = 0
+        for ((domain, source) in merged) {
+            capped[domain] = source
             count++
             if (count >= MAX_CACHED_DOMAINS) break
         }
+
         synchronized(lock) {
             domainMemoryCache = capped
         }
-        val j = JSONObject()
-        for ((domain, source) in capped) {
-            j.put(domain, source)
+
+        // Stream to flat TSV file with atomic rename to avoid SharedPreferences XML memory bloat
+        writeBlocklistFile(context, capped)
+        // Recover memory: purge large legacy XML key from SharedPreferences if previously set
+        prefs(context).edit().remove(KEY_BLOCKLIST).apply()
+    }
+
+    private fun writeBlocklistFile(context: Context, entries: Map<String, String>) {
+        runCatching {
+            val ctx = appContext(context)
+            val file = getBlocklistFile(ctx)
+            val tmp = ctx.filesDir.resolve("$BLOCKLIST_FILE_NAME.tmp")
+            BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8)).use { writer ->
+                for ((d, s) in entries) {
+                    writer.write(d)
+                    writer.write('\t'.code)
+                    writer.write(s)
+                    writer.newLine()
+                }
+            }
+            if (tmp.exists()) {
+                tmp.renameTo(file)
+            }
         }
-        prefs(context).edit().putString(KEY_BLOCKLIST, j.toString()).apply()
     }
 
     fun getBlocklistSnapshot(context: Context): Map<String, String> {
         domainMemoryCache?.let { return it }
         synchronized(lock) {
             domainMemoryCache?.let { return it }
-            val raw = prefs(context).getString(KEY_BLOCKLIST, null) ?: return emptyMap()
+            val file = getBlocklistFile(context)
             val map = HashMap<String, String>()
-            runCatching {
-                val j = JSONObject(raw)
-                val keys = j.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next().trim().lowercase().trimEnd('.')
-                    if (k.isNotEmpty() && !TrustedDomains.isProtectedFromDomainBlocklist(k)) {
-                        map[k] = j.optString(k, "feed")
+
+            if (file.exists() && file.length() > 0) {
+                runCatching {
+                    BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
+                        var line = reader.readLine()
+                        while (line != null) {
+                            val trimmed = line.trim()
+                            if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+                                val tabIdx = trimmed.indexOf('\t')
+                                if (tabIdx != -1) {
+                                    val d = trimmed.substring(0, tabIdx).trim().lowercase().trimEnd('.')
+                                    val s = trimmed.substring(tabIdx + 1).trim()
+                                    if (d.isNotEmpty() && !TrustedDomains.isProtectedFromDomainBlocklist(d)) {
+                                        map[d] = if (s.isNotEmpty()) s else "feed"
+                                    }
+                                } else {
+                                    val d = trimmed.lowercase().trimEnd('.')
+                                    if (d.isNotEmpty() && !TrustedDomains.isProtectedFromDomainBlocklist(d)) {
+                                        map[d] = "feed"
+                                    }
+                                }
+                            }
+                            line = reader.readLine()
+                        }
+                    }
+                }
+            } else {
+                // One-time backward-compatible migration from legacy SharedPreferences (no recursion!)
+                val raw = prefs(context).getString(KEY_BLOCKLIST, null)
+                if (!raw.isNullOrBlank()) {
+                    runCatching {
+                        val j = JSONObject(raw)
+                        val keys = j.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next().trim().lowercase().trimEnd('.')
+                            if (k.isNotEmpty() && !TrustedDomains.isProtectedFromDomainBlocklist(k)) {
+                                map[k] = j.optString(k, "feed")
+                            }
+                        }
+                    }
+                    if (map.isNotEmpty()) {
+                        val capped = LinkedHashMap<String, String>()
+                        var count = 0
+                        for ((d, s) in map) {
+                            capped[d] = s
+                            count++
+                            if (count >= MAX_CACHED_DOMAINS) break
+                        }
+                        domainMemoryCache = capped
+                        writeBlocklistFile(context, capped)
+                        prefs(context).edit().remove(KEY_BLOCKLIST).apply()
+                        return capped
                     }
                 }
             }
@@ -686,29 +788,54 @@ object AutonomousThreatCache {
     fun enqueueEvent(context: Context, event: ThreatEvent) {
         synchronized(lock) {
             val p = prefs(context)
-            val arr = runCatching { JSONArray(p.getString(KEY_PENDING_EVENTS, "[]")) }
-                .getOrDefault(JSONArray())
-            val updated = JSONArray()
-            updated.put(JSONObject().apply {
-                put("id", event.id)
-                put("ts", event.timestampMillis)
-                put("target", event.target)
-                put("type", event.threatType)
-                put("severity", event.severity)
-                put("action", event.action)
-                put("score", event.score)
-                put("source", event.source)
-                put("reason", event.reason)
-            })
-            val limit = minOf(arr.length(), MAX_PENDING_EVENTS - 1)
-            for (i in 0 until limit) {
-                arr.optJSONObject(i)?.let { updated.put(it) }
+            val raw = p.getString(KEY_PENDING_EVENTS, null)
+            val existingEvents = mutableListOf<ThreatEvent>()
+            if (!raw.isNullOrBlank()) {
+                runCatching {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        existingEvents.add(
+                            ThreatEvent(
+                                id = o.optString("id"),
+                                timestampMillis = o.optLong("ts", System.currentTimeMillis()),
+                                target = o.optString("target"),
+                                threatType = o.optString("type"),
+                                severity = o.optString("severity", "medium"),
+                                action = o.optString("action", "warned"),
+                                score = o.optDouble("score", 0.0),
+                                source = o.optString("source", "Protección Autónoma"),
+                                reason = o.optString("reason", "")
+                            )
+                        )
+                    }
+                }
             }
-            val totalDetections = p.getInt(KEY_TOTAL_DETECTIONS, 0) + 1
-            p.edit()
-                .putString(KEY_PENDING_EVENTS, updated.toString())
-                .putInt(KEY_TOTAL_DETECTIONS, totalDetections)
-                .apply()
+
+            // Deduplicate event using oldest-precedence rule: prevents duplicate threats from inflating detections
+            val (updatedList, isNewUniqueThreat) = ThreatDeduplicator.mergeSingleEvent(existingEvents, event)
+            val capped = updatedList.take(MAX_PENDING_EVENTS)
+            val outArr = JSONArray()
+            for (ev in capped) {
+                outArr.put(JSONObject().apply {
+                    put("id", ev.id)
+                    put("ts", ev.timestampMillis)
+                    put("target", ev.target)
+                    put("type", ev.threatType)
+                    put("severity", ev.severity)
+                    put("action", ev.action)
+                    put("score", ev.score)
+                    put("source", ev.source)
+                    put("reason", ev.reason)
+                })
+            }
+
+            val editor = p.edit().putString(KEY_PENDING_EVENTS, outArr.toString())
+            if (isNewUniqueThreat) {
+                val totalDetections = p.getInt(KEY_TOTAL_DETECTIONS, 0) + 1
+                editor.putInt(KEY_TOTAL_DETECTIONS, totalDetections)
+            }
+            editor.apply()
         }
     }
 
@@ -739,7 +866,7 @@ object AutonomousThreatCache {
             if (list.isNotEmpty()) {
                 p.edit().remove(KEY_PENDING_EVENTS).apply()
             }
-            return list
+            return ThreatDeduplicator.deduplicateThreatList(list)
         }
     }
 

@@ -18,6 +18,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Battery-friendly periodic background updater using Android's native JobScheduler
@@ -29,6 +31,8 @@ import kotlinx.coroutines.launch
 class ThreatFeedSyncJobService : JobService() {
 
     private val jobScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Limits concurrent network downloads to 3 streams to save battery, radio wake-lock, and RAM
+    private val concurrencyThrottle = Semaphore(3)
 
     override fun onStartJob(params: JobParameters?): Boolean {
         // Autonomous watchdog: ensure DNS VPN shield is resurrected if desired but dropped
@@ -55,14 +59,23 @@ class ThreatFeedSyncJobService : JobService() {
 
                 val results = coroutineScope {
                     feedsToSync.map { feed ->
-                        async { runCatching { MiniSwgNetworkClient.syncFeed(feed) }.getOrNull() }
+                        async {
+                            concurrencyThrottle.withPermit {
+                                runCatching { MiniSwgNetworkClient.syncFeed(feed) }.getOrNull()
+                            }
+                        }
                     }.awaitAll()
                 }
                 var updatedAny = false
                 results.forEach { res ->
                     val map = res?.second
                     if (!map.isNullOrEmpty()) {
-                        merged.putAll(map)
+                        for ((domain, source) in map) {
+                            // Preserve oldest provider announcement (putIfAbsent)
+                            if (!merged.containsKey(domain)) {
+                                merged[domain] = source
+                            }
+                        }
                         updatedAny = true
                     }
                 }
