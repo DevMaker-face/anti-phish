@@ -18,9 +18,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PhoneDisabled
@@ -98,12 +103,14 @@ fun FraudNumbersScreen(
     onCommunityCountChanged: (Int) -> Unit,
     onCommunityReportsSynced: (List<FraudNumberReport>) -> Unit,
     onToast: (ToastMessage) -> Unit,
+    onPickScreenshotForAi: (Uri) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (currentUser == null) {
         FraudAuthGateCard(
             modifier = modifier,
-            onToast = onToast
+            onToast = onToast,
+            onPickScreenshotForAi = onPickScreenshotForAi
         )
     } else {
         val uid = currentUser.uid
@@ -128,6 +135,7 @@ fun FraudNumbersScreen(
                 onCommunityCountChanged = onCommunityCountChanged,
                 onCommunityReportsSynced = onCommunityReportsSynced,
                 onToast = onToast,
+                onPickScreenshotForAi = onPickScreenshotForAi,
                 modifier = modifier
             )
         }
@@ -137,12 +145,18 @@ fun FraudNumbersScreen(
 @Composable
 private fun FraudAuthGateCard(
     onToast: (ToastMessage) -> Unit,
+    onPickScreenshotForAi: (Uri) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onPickScreenshotForAi(uri)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -232,6 +246,22 @@ private fun FraudAuthGateCard(
                             Text("Iniciar sesión con Google")
                         }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("fraud_auth_ai_screenshot_button"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.ai_fraud_scan_screenshot_btn))
+                    }
                 }
             }
         }
@@ -247,8 +277,14 @@ private fun FraudDirectoryContent(
     onCommunityCountChanged: (Int) -> Unit,
     onCommunityReportsSynced: (List<FraudNumberReport>) -> Unit,
     onToast: (ToastMessage) -> Unit,
+    onPickScreenshotForAi: (Uri) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onPickScreenshotForAi(uri)
+    }
     val swg = LocalSwgColors.current
     val dirState by viewModel.reportsState.collectAsStateWithLifecycle()
     val confirmedIds by viewModel.confirmedIds.collectAsStateWithLifecycle()
@@ -319,6 +355,25 @@ private fun FraudDirectoryContent(
                     }
                 }
             )
+        }
+
+        item {
+            OutlinedButton(
+                onClick = {
+                    photoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("fraud_ai_screenshot_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Outlined.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.ai_fraud_scan_screenshot_btn))
+            }
         }
 
         item {

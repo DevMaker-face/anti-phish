@@ -230,18 +230,20 @@ object EmailSpoofingAnalyzer {
             findings.add("Lenguaje de urgencia o coerción detectado (${urgencyHits.take(4).joinToString(", ")})")
         }
 
-        // 8. Embedded URLs + heuristic check
+        // 8. Embedded URLs + heuristic check (covers subdomain punycode, obfuscated IP, HTTP login, risky downloads)
         val urls = urlRegex.findAll(combined).map { it.value.trimEnd('.', ',', ';', ')') }.distinct().take(10).toList()
         var suspiciousUrlCount = 0
         for (url in urls) {
             val host = ReputationEngine.extractDomain(url)
-            if (host.startsWith("xn--") || ReputationEngine.isIpAddress(host)) {
+            val hits = ReputationEngine.checkHeuristics(host, url = url)
+            val localScore = ReputationEngine.analyzeDomainLocalOnly(url)
+            if (host.contains("xn--") || ReputationEngine.isIpAddress(host) || hits.isNotEmpty() || localScore >= 40.0) {
                 suspiciousUrlCount++
             }
         }
         if (suspiciousUrlCount > 0) {
-            score += suspiciousUrlCount * 20
-            findings.add("$suspiciousUrlCount enlace(s) con punycode o IP directa en el cuerpo")
+            score += (suspiciousUrlCount * 22).coerceAtMost(44)
+            findings.add("$suspiciousUrlCount enlace(s) sospechoso(s) en el cuerpo (punycode, IP, descarga o señuelo de marca)")
         }
 
         // 9. DLP check inside body

@@ -50,9 +50,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ai.AiCveTriage
+import com.example.data.ai.AiDefenseAction
+import com.example.data.ai.AiDefenseVerdict
+import com.example.data.ai.AiUiState
 import com.example.data.model.ThreatEvent
 import com.example.data.model.ThreatFeed
 import com.example.data.model.ZeroDayCve
+import com.example.ui.components.AiCveTriagePanel
+import com.example.ui.components.AiVerdictVisualPanel
 import com.example.ui.components.PageHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.SwgCard
@@ -70,6 +76,9 @@ fun ThreatsScreen(
     onRefreshZeroDays: () -> Unit,
     onClearThreats: () -> Unit,
     onTrustEvent: (ThreatEvent) -> Unit = {},
+    onTriageCveWithAi: (ZeroDayCve) -> Unit = {},
+    onAnalyzeEventWithAi: (ThreatEvent) -> Unit = {},
+    onExecuteAiAction: (AiDefenseAction) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val swg = LocalSwgColors.current
@@ -212,7 +221,13 @@ fun ThreatsScreen(
                     }
                 } else {
                     items(cves, key = { it.cveId }) { cve ->
-                        ZeroDayCard(cve = cve)
+                        ZeroDayCard(
+                            cve = cve,
+                            triageState = state.aiCveTriages[cve.cveId] ?: AiUiState.Idle,
+                            appliedActionIds = state.aiAppliedActionIds,
+                            onRunAiTriage = { onTriageCveWithAi(cve) },
+                            onExecuteAiAction = onExecuteAiAction
+                        )
                     }
                 }
             }
@@ -289,9 +304,18 @@ fun ThreatsScreen(
                     }
                 } else {
                     items(events, key = { it.id }) { event ->
+                        val eventAiState = if (state.aiVerdictTargetKey == "event:${event.id}") {
+                            state.aiVerdictState
+                        } else {
+                            AiUiState.Idle
+                        }
                         ThreatEventCard(
                             event = event,
-                            onTrust = { onTrustEvent(event) }
+                            aiState = eventAiState,
+                            appliedActionIds = state.aiAppliedActionIds,
+                            onTrust = { onTrustEvent(event) },
+                            onAnalyzeAi = { onAnalyzeEventWithAi(event) },
+                            onExecuteAiAction = onExecuteAiAction
                         )
                     }
                 }
@@ -301,7 +325,13 @@ fun ThreatsScreen(
 }
 
 @Composable
-private fun ZeroDayCard(cve: ZeroDayCve) {
+private fun ZeroDayCard(
+    cve: ZeroDayCve,
+    triageState: AiUiState<AiCveTriage>,
+    appliedActionIds: Set<String>,
+    onRunAiTriage: () -> Unit,
+    onExecuteAiAction: (AiDefenseAction) -> Unit
+) {
     val swg = LocalSwgColors.current
     var expanded by rememberSaveable(cve.cveId) { mutableStateOf(false) }
 
@@ -395,6 +425,12 @@ private fun ZeroDayCard(cve: ZeroDayCve) {
                             color = swg.mutedText
                         )
                     }
+                    AiCveTriagePanel(
+                        triageState = triageState,
+                        appliedActionIds = appliedActionIds,
+                        onRunTriage = onRunAiTriage,
+                        onExecuteAction = onExecuteAiAction
+                    )
                 }
             }
         }
@@ -453,7 +489,11 @@ private fun ThreatFeedRow(feed: ThreatFeed) {
 @Composable
 private fun ThreatEventCard(
     event: ThreatEvent,
-    onTrust: () -> Unit
+    aiState: AiUiState<AiDefenseVerdict>,
+    appliedActionIds: Set<String>,
+    onTrust: () -> Unit,
+    onAnalyzeAi: () -> Unit,
+    onExecuteAiAction: (AiDefenseAction) -> Unit
 ) {
     val swg = LocalSwgColors.current
     val canTrust = event.action != "allowed" && event.severity != "clean" && event.target.isNotBlank()
@@ -512,6 +552,14 @@ private fun ThreatEventCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            AiVerdictVisualPanel(
+                verdictState = aiState,
+                appliedActionIds = appliedActionIds,
+                onRunAnalysis = onAnalyzeAi,
+                onExecuteAction = onExecuteAiAction,
+                buttonLabel = "Veredicto y control IA"
+            )
 
             if (canTrust) {
                 OutlinedButton(

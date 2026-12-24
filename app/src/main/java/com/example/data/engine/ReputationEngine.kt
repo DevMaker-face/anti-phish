@@ -292,8 +292,16 @@ object ReputationEngine {
         val url = normalizeUrl(rawInput)
         val isWhitelisted = TrustedDomains.isTrustedPlatform(domain, whitelist)
 
-        val blocklistSource = if (isWhitelisted) null else findBlocklistMatch(domain, blocklistMap)
+        val officialTestTrigger = if (isWhitelisted) null else SecurityPocTestSites.matchOfficialTestTrigger(url)
+        val blocklistSource = when {
+            isWhitelisted -> null
+            officialTestTrigger != null -> "Sitio oficial de prueba de seguridad (${officialTestTrigger.label})"
+            else -> findBlocklistMatch(domain, blocklistMap)
+        }
         val heuristicHits = checkHeuristics(domain, url = url, whitelist = whitelist)
+            .let { hits ->
+                if (officialTestTrigger != null) hits + officialTestTrigger.label else hits
+            }
         val entropy = domain.split('.').maxOfOrNull { shannonEntropy(it) } ?: 0.0
 
         var dnsInfo: DnsInfo? = null
@@ -834,10 +842,11 @@ object ReputationEngine {
         }
 
         // 7. Common Registrar (weight 5)
-        if (!whoisInfo?.registrar.isNullOrBlank()) {
-            val reg = whoisInfo!!.registrar.lowercase()
+        val registrar = whoisInfo?.registrar
+        if (!registrar.isNullOrBlank()) {
+            val reg = registrar.lowercase()
             if (disposableRegistrars.any { reg.contains(it) }) {
-                factors.add(ReputationFactor("registrar", 5.0, 10.0, "Common retail registrar (${whoisInfo.registrar})"))
+                factors.add(ReputationFactor("registrar", 5.0, 10.0, "Common retail registrar ($registrar)"))
                 weightedSum += 10.0 * 5.0
                 totalWeight += 5.0
             }

@@ -349,7 +349,7 @@ object AutonomousThreatCache {
             synchronized(lock) { domainMemoryCache = pruned }
             runCatching {
                 val file = getBlocklistFile(context)
-                val tmp = context.applicationContext.filesDir.resolve("$BLOCKLIST_FILE_NAME.tmp")
+                val tmp = appContext(context).filesDir.resolve("$BLOCKLIST_FILE_NAME.tmp")
                 BufferedWriter(OutputStreamWriter(FileOutputStream(tmp), Charsets.UTF_8)).use { writer ->
                     for ((d, s) in pruned) {
                         writer.write(d)
@@ -361,6 +361,21 @@ object AutonomousThreatCache {
                 if (tmp.exists()) tmp.renameTo(file)
             }
         }
+        return clean
+    }
+
+    fun addBlockedDomain(context: Context, domainRaw: String, source: String = "Defensa IA"): String {
+        val clean = domainRaw.trim().lowercase()
+            .removePrefix("https://").removePrefix("http://").removePrefix("www.")
+            .substringBefore("/").substringBefore(":").trimEnd('.')
+        if (clean.isBlank() || !clean.contains('.')) return ""
+        // Remove from user whitelist if explicitly blocked by user action
+        val currentWhitelist = getUserWhitelist(context)
+        if (clean in currentWhitelist) {
+            syncUserWhitelist(context, currentWhitelist.filterNot { it == clean })
+        }
+        // Preserve earliest discovery source if already present
+        saveBlocklistDomains(context, mapOf(clean to source))
         return clean
     }
 

@@ -28,8 +28,6 @@
     <string name="fraud_numbers_title">Números Fraudulentos</string>
     <string name="fraud_numbers_subtitle">Base comunitaria compartida (estándar E.164)</string>
 
-    <string name="config_title">Ajustes</string>
-    <string name="config_subtitle">Escudos autónomos, idioma, cuenta y motor DNS</string>
     <string name="tab_shields">Escudos</string>
     <string name="tab_dns">Motor DNS</string>
 
@@ -73,4 +71,15 @@
     <string name="ota_dialog_title">Nueva versión disponible</string>
     <string name="ota_notif_title">Nueva actualización Mini-SWG %1$s</string>
     <string name="ota_notif_body">Disponible en %1$s. Pulsa para descargar e instalar (v%2$s → %3$s).</string>
+
+    <string name="config_title">Ajustes</string>
+    <string name="config_subtitle">Permisos del sistema, cuenta, idioma y control IA</string>
+    <string name="ai_radar_title">Radar Táctico IA</string>
+    <string name="ai_radar_subtitle">Controla y ajusta toda tu seguridad con un toque</string>
+    <string name="ai_playbooks_title">Acciones recomendadas (1 toque)</string>
+    <string name="ai_vision_dialog_title">Inspector Visual IA</string>
+    <string name="ai_vision_dialog_subtitle">Análisis multimodal de capturas SMS, correos, llamadas o QR</string>
+    <string name="ai_fraud_scan_screenshot_btn">Analizar captura / SMS con IA</string>
+    <string name="config_manual_override_title">Ajustes técnicos manuales (Opcional)</string>
+    <string name="config_manual_override_subtitle">La IA controla estos valores automáticamente. Abre solo si deseas edición manual.</string>
 </resources>

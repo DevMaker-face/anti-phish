@@ -51,10 +51,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.net.Uri
 import com.example.R
+import com.example.data.ai.AiDefenseAction
 import com.example.data.autonomous.AutonomousSettings
 import com.example.data.model.TrendPoint
-import com.example.ui.components.AutonomousProtectionCard
+import com.example.ui.components.AiSecurityLabCard
+import com.example.ui.components.AiTacticalRadarCard
+import com.example.ui.components.CompactOsShieldsStrip
 import com.example.ui.components.PageHeader
 import com.example.ui.components.StatTile
 import com.example.ui.components.StatusBadge
@@ -78,6 +82,13 @@ fun DashboardScreen(
     onRefreshAutonomousStatus: () -> Unit,
     onNavigateToThreats: () -> Unit,
     onNavigateToShieldsConfig: () -> Unit,
+    onRunAiPostureScan: (String) -> Unit = {},
+    onExecuteAiAction: (AiDefenseAction) -> Unit = {},
+    onApplyAllAiPlaybooks: (List<AiDefenseAction>) -> Unit = {},
+    onPickScreenshotForAi: (Uri) -> Unit = {},
+    onRunNetworkAudit: () -> Unit = {},
+    onRunPocSuite: () -> Unit = {},
+    onTestUrlSample: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val swg = LocalSwgColors.current
@@ -214,15 +225,43 @@ fun DashboardScreen(
                 }
             }
 
-            // Autonomous Real-Time Protection Control Center
+            // AI Tactical Radar & Natural-Language Control Center
             item {
-                AutonomousProtectionCard(
+                AiTacticalRadarCard(
+                    postureState = state.aiPostureState,
                     shieldStatus = state.shieldStatus,
                     autonomousSettings = state.autonomousSettings,
-                    onUpdateSettings = onUpdateAutonomousSettings,
-                    onRefreshStatus = onRefreshAutonomousStatus,
-                    showAdvancedToggles = false,
-                    onOpenFullSettings = onNavigateToShieldsConfig
+                    tlsStrictEnabled = state.settings.tls.strictCertCheck,
+                    recentThreats = state.threats,
+                    zeroDayCount = state.zeroDays.size,
+                    appliedActionIds = state.aiAppliedActionIds,
+                    onRunPostureScan = onRunAiPostureScan,
+                    onExecuteAction = onExecuteAiAction,
+                    onApplyAllPlaybooks = onApplyAllAiPlaybooks,
+                    onPickScreenshot = onPickScreenshotForAi
+                )
+            }
+
+            // Compact Android OS Shield Permissions Strip (detailed controls live in Config / AI)
+            item {
+                CompactOsShieldsStrip(
+                    shieldStatus = state.shieldStatus,
+                    onManagePermissions = onNavigateToShieldsConfig
+                )
+            }
+
+            // AI Network/Port Compromise Auditor & Built-in PoC Security Lab
+            item {
+                AiSecurityLabCard(
+                    telemetry = state.networkTelemetry,
+                    auditState = state.aiCompromiseState,
+                    pocReport = state.pocSuiteReport,
+                    isRunningPoc = state.isRunningPocSuite,
+                    appliedActionIds = state.aiAppliedActionIds,
+                    onRunNetworkAudit = onRunNetworkAudit,
+                    onRunPocSuite = onRunPocSuite,
+                    onTestUrlSample = onTestUrlSample,
+                    onExecuteAction = onExecuteAiAction
                 )
             }
 

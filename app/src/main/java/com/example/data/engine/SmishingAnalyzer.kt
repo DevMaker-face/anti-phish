@@ -103,15 +103,16 @@ object SmishingAnalyzer {
             }
             if (isTrusted) continue
 
-            val blockSource = blocklistMap[domain]
+            val blockSource = findBlocklistMatchIncludingParents(domain, blocklistMap)
             if (blockSource != null) {
                 flaggedDomains.add("$domain ($blockSource)")
                 score += 50
             } else {
                 val quick = ReputationEngine.analyzeDomainLocalOnly(normalized, whitelist)
-                if (quick >= 45.0) {
+                val urlHits = ReputationEngine.checkHeuristics(domain, url = normalized, whitelist = whitelist)
+                if (quick >= 45.0 || urlHits.isNotEmpty()) {
                     flaggedDomains.add(domain)
-                    score += 32
+                    score += if (quick >= 45.0) 35 else 25
                 }
             }
         }
@@ -239,5 +240,17 @@ object SmishingAnalyzer {
             compact.any { it.isLetter() } -> "alphanumeric"
             else -> "unknown"
         }
+    }
+
+    private fun findBlocklistMatchIncludingParents(domain: String, blocklistMap: Map<String, String>): String? {
+        if (TrustedDomains.isTrustedPlatform(domain)) return null
+        blocklistMap[domain]?.let { return it }
+        val labels = domain.split('.')
+        for (i in 1 until labels.size - 1) {
+            val parent = labels.subList(i, labels.size).joinToString(".")
+            if (TrustedDomains.isWildcardProtectedParent(parent)) continue
+            blocklistMap[parent]?.let { return it }
+        }
+        return null
     }
 }

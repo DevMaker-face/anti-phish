@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.AiActionType
+import com.example.data.ai.AiDefenseVerdict
+import com.example.data.ai.AiThreatDefenseEngine
+import com.example.data.ai.AiUiState
+import com.example.data.ai.configureAppCheck
 import com.example.data.autonomous.AutonomousThreatCache
 import com.example.data.autonomous.UrlInspectionPrep
 import com.example.data.autonomous.UrlUnshortener
@@ -67,9 +73,13 @@ import com.example.data.engine.EmailSpoofingAnalyzer
 import com.example.data.engine.ReputationEngine
 import com.example.data.engine.SmishingAnalyzer
 import com.example.data.model.ThreatEvent
+import com.example.ui.components.AiVerdictVisualPanel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSwgColors
 import com.example.ui.theme.MiniSwgTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 private sealed interface GuardUiState {
@@ -111,12 +121,14 @@ private sealed interface GuardUiState {
 class SafeLinkGuardActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
-        val lang = AppLanguage.fromTag(AutonomousThreatCache.getAppLanguageTag(newBase))
+        val tag = runCatching { AutonomousThreatCache.getAppLanguageTag(newBase) }.getOrDefault("")
+        val lang = AppLanguage.fromTag(tag)
         super.attachBaseContext(AppLocaleHelper.createLocalizedContext(newBase, lang))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val incomingUri = intent?.data
@@ -287,8 +299,11 @@ private fun SafeLinkGuardScreen(
     onProceedMail: (Uri) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val swg = LocalSwgColors.current
     val scheme = uri.scheme?.lowercase().orEmpty()
+    var aiVerdictState by remember(uri) { mutableStateOf<AiUiState<AiDefenseVerdict>>(AiUiState.Idle) }
+    var aiAppliedIds by remember(uri) { mutableStateOf<Set<String>>(emptySet()) }
 
     var uiState by remember(uri) {
         mutableStateOf<GuardUiState>(
@@ -600,6 +615,49 @@ private fun SafeLinkGuardScreen(
                                 }
                             }
                         }
+                        AiVerdictVisualPanel(
+                            verdictState = aiVerdictState,
+                            appliedActionIds = aiAppliedIds,
+                            onRunAnalysis = {
+                                scope.launch {
+                                    aiVerdictState = AiUiState.Loading
+                                    try {
+                                        val verdict = AiThreatDefenseEngine.evaluateGuardUrl(
+                                            finalDomain = s.prep.finalDomain,
+                                            cleanedUrl = s.prep.cleanedUrl,
+                                            score = s.score,
+                                            reasons = s.reasons
+                                        )
+                                        aiVerdictState = AiUiState.Success(verdict)
+                                    } catch (e: TimeoutCancellationException) {
+                                        aiVerdictState = AiUiState.Error("Tiempo agotado al consultar IA.")
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        aiVerdictState = AiUiState.Error(e.localizedMessage ?: "Error IA.")
+                                    }
+                                }
+                            },
+                            onExecuteAction = { action ->
+                                scope.launch {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        when (action.type) {
+                                            AiActionType.ADD_DOMAIN_BLOCK -> {
+                                                val target = action.target.ifBlank { s.prep.finalDomain }
+                                                AutonomousThreatCache.addBlockedDomain(context, target, "Guardia IA")
+                                            }
+                                            AiActionType.ADD_DOMAIN_TRUST -> {
+                                                val target = action.target.ifBlank { s.prep.finalDomain }
+                                                AutonomousThreatCache.addTrustedDomain(context, target)
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
+                                    aiAppliedIds = aiAppliedIds + action.id
+                                }
+                            },
+                            buttonLabel = "Segunda opinión IA"
+                        )
                         if (isDanger) {
                             Button(
                                 onClick = onCancel,

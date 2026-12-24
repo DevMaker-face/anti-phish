@@ -1,11 +1,22 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.ai.AiCompromiseAudit
+import com.example.data.ai.AiCveTriage
+import com.example.data.ai.AiDefenseAction
+import com.example.data.ai.AiDefensePosture
+import com.example.data.ai.AiDefenseVerdict
+import com.example.data.ai.AiThreatDefenseEngine
+import com.example.data.ai.AiThreatJsonParser
+import com.example.data.ai.AiUiState
 import com.example.data.autonomous.AutonomousSettings
 import com.example.data.autonomous.AutonomousThreatCache
+import com.example.data.autonomous.NetworkSecurityTelemetryCollector
 import com.example.data.autonomous.OtaCheckResult
 import com.example.data.autonomous.OtaReleaseInfo
 import com.example.data.autonomous.OtaUpdateManager
@@ -15,6 +26,7 @@ import com.example.data.autonomous.ShieldStatus
 import com.example.data.autonomous.ThreatNotificationHelper
 import com.example.data.engine.EmailSpoofingAnalyzer
 import com.example.data.engine.ReputationEngine
+import com.example.data.engine.SecurityPocTestSites
 import com.example.data.engine.SmishingAnalyzer
 import com.example.data.engine.ThreatDeduplicator
 import com.example.data.model.AppSettings
@@ -35,6 +47,9 @@ import com.example.data.model.TrendPoint
 import com.example.data.model.ZeroDayCve
 import com.example.data.repository.MiniSwgNetworkClient
 import com.example.data.repository.MiniSwgStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,10 +60,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+private const val VM_TAG = "MiniSwgViewModel"
 
 data class ToastMessage(
     val id: Long = System.currentTimeMillis(),
@@ -86,7 +104,18 @@ data class MiniSwgUiState(
     val isCheckingOta: Boolean = false,
     val otaCheckResult: OtaCheckResult? = null,
     val availableOtaRelease: OtaReleaseInfo? = null,
-    val showOtaDialog: Boolean = false
+    val showOtaDialog: Boolean = false,
+    val aiPostureState: AiUiState<AiDefensePosture> = AiUiState.Idle,
+    val aiVerdictState: AiUiState<AiDefenseVerdict> = AiUiState.Idle,
+    val aiVerdictTargetKey: String = "",
+    val aiVisionState: AiUiState<AiDefenseVerdict> = AiUiState.Idle,
+    val showAiVisionDialog: Boolean = false,
+    val aiCveTriages: Map<String, AiUiState<AiCveTriage>> = emptyMap(),
+    val aiAppliedActionIds: Set<String> = emptySet(),
+    val networkTelemetry: NetworkSecurityTelemetryCollector.NetworkTelemetrySnapshot? = null,
+    val aiCompromiseState: AiUiState<AiCompromiseAudit> = AiUiState.Idle,
+    val pocSuiteReport: SecurityPocTestSites.PocSuiteReport? = null,
+    val isRunningPocSuite: Boolean = false
 ) {
     val filteredThreats: List<ThreatEvent>
         get() {
@@ -134,7 +163,7 @@ data class MiniSwgUiState(
         }
 }
 
-class MiniSwgViewModel @JvmOverloads constructor(
+class MiniSwgViewModel(
     application: Application
 ) : AndroidViewModel(application) {
 
@@ -150,93 +179,132 @@ class MiniSwgViewModel @JvmOverloads constructor(
     private var localBlocklistCount = 0
 
     init {
-        ThreatNotificationHelper.ensureChannel(application.applicationContext)
         viewModelScope.launch {
             val ctx = application.applicationContext
-            val savedSettings = store.settingsFlow.first()
-            val savedThreats = store.loadThreats()
-            val (tScans, tBlocked, tThreats) = store.loadCounters()
-            val (savedFeeds, blCount) = store.loadFeedsMeta(MiniSwgNetworkClient.defaultFeeds)
-            val savedZeroDays = store.loadZeroDays()
-            val autoSettings = AutonomousThreatCache.loadSettings(ctx)
+            val initData = withContext(Dispatchers.IO) {
+                ThreatNotificationHelper.ensureChannel(ctx)
+                val savedSettings = store.settingsFlow.first()
+                val savedThreats = store.loadThreats()
+                val (tScans, tBlocked, tThreats) = store.loadCounters()
+                val (savedFeeds, blCount) = store.loadFeedsMeta(MiniSwgNetworkClient.defaultFeeds)
+                val savedZeroDays = store.loadZeroDays()
+                val autoSettings = AutonomousThreatCache.loadSettings(ctx)
 
-            // Sync user whitelist so background shields (DNS VPN, Click Guard, Notifications) honor it
-            AutonomousThreatCache.syncUserWhitelist(ctx, savedSettings.dns.whitelist)
+                // Sync user whitelist so background shields honor it
+                AutonomousThreatCache.syncUserWhitelist(ctx, savedSettings.dns.whitelist)
 
-            // Merge any trusted domains added directly from SafeLinkGuardActivity back into UI settings
-            val cachedUserWhitelist = AutonomousThreatCache.getUserWhitelist(ctx)
-            val effectiveSettings = if (cachedUserWhitelist.any { it !in savedSettings.dns.whitelist }) {
-                val mergedWhitelist = (savedSettings.dns.whitelist + cachedUserWhitelist).distinct()
-                savedSettings.copy(dns = savedSettings.dns.copy(whitelist = mergedWhitelist)).also {
-                    store.saveSettings(it)
+                // Merge any trusted domains added directly from SafeLinkGuardActivity back into UI settings
+                val cachedUserWhitelist = AutonomousThreatCache.getUserWhitelist(ctx)
+                val effectiveSettings = if (cachedUserWhitelist.any { it !in savedSettings.dns.whitelist }) {
+                    val mergedWhitelist = (savedSettings.dns.whitelist + cachedUserWhitelist).distinct()
+                    savedSettings.copy(dns = savedSettings.dns.copy(whitelist = mergedWhitelist)).also {
+                        store.saveSettings(it)
+                    }
+                } else {
+                    savedSettings
                 }
-            } else {
-                savedSettings
-            }
 
-            // Restore cached domains in memory for instant scanner lookup
-            val cachedDomains = AutonomousThreatCache.getBlocklistSnapshot(ctx)
-            if (cachedDomains.isNotEmpty()) {
-                blocklistCache.putAll(cachedDomains)
-            }
+                // Restore cached domains off the main thread to avoid startup jank/ANR
+                val cachedDomains = AutonomousThreatCache.getBlocklistSnapshot(ctx)
 
-            // Merge any background detections captured while app was closed using deterministic deduplication
-            val drained = AutonomousThreatCache.drainPendingEvents(ctx)
-            val combined = ThreatDeduplicator.deduplicateThreatList(drained + savedThreats).take(200)
-            val mergedThreats = if (combined.isNotEmpty()) {
-                store.saveThreats(combined)
-                localTotalScans = maxOf(tScans, combined.size)
-                localBlocked = combined.count { it.action == "blocked" || it.action == "denied" }
-                localThreats = combined.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
-                store.saveCounters(localTotalScans, localBlocked, localThreats)
-                combined
-            } else {
-                localTotalScans = tScans
-                localBlocked = tBlocked
-                localThreats = tThreats
-                emptyList()
-            }
-            localBlocklistCount = maxOf(blCount, blocklistCache.size)
+                // Merge any background detections captured while app was closed using deterministic deduplication
+                val drained = AutonomousThreatCache.drainPendingEvents(ctx)
+                val combined = ThreatDeduplicator.deduplicateThreatList(drained + savedThreats).take(200)
+                val nextTotalScans: Int
+                val nextBlocked: Int
+                val nextThreats: Int
+                if (combined.isNotEmpty()) {
+                    store.saveThreats(combined)
+                    nextTotalScans = maxOf(tScans, combined.size)
+                    nextBlocked = combined.count { it.action == "blocked" || it.action == "denied" }
+                    nextThreats = combined.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
+                    store.saveCounters(nextTotalScans, nextBlocked, nextThreats)
+                } else {
+                    nextTotalScans = tScans
+                    nextBlocked = tBlocked
+                    nextThreats = tThreats
+                }
 
-            val cachedOta = AutonomousThreatCache.getCachedOtaRelease(ctx)?.takeIf { rel ->
-                OtaVersionComparator.isRemoteNewer(
-                    remoteVersionCode = rel.versionCode,
-                    remoteVersionName = rel.versionName,
-                    localVersionCode = BuildConfig.VERSION_CODE,
-                    localVersionName = BuildConfig.VERSION_NAME
+                val cachedOta = AutonomousThreatCache.getCachedOtaRelease(ctx)?.takeIf { rel ->
+                    OtaVersionComparator.isRemoteNewer(
+                        remoteVersionCode = rel.versionCode,
+                        remoteVersionName = rel.versionName,
+                        localVersionCode = BuildConfig.VERSION_CODE,
+                        localVersionName = BuildConfig.VERSION_NAME
+                    )
+                }
+                if (cachedOta == null) {
+                    AutonomousThreatCache.saveCachedOtaRelease(ctx, null)
+                }
+                AutonomousThreatCache.setDarkModeMirror(ctx, effectiveSettings.darkMode)
+                val shieldStatus = AutonomousThreatCache.getShieldStatus(ctx)
+
+                InitPayload(
+                    effectiveSettings = effectiveSettings,
+                    mergedThreats = combined,
+                    savedFeeds = savedFeeds,
+                    savedZeroDays = savedZeroDays,
+                    autoSettings = autoSettings,
+                    cachedDomains = cachedDomains,
+                    blCount = blCount,
+                    totalScans = nextTotalScans,
+                    blocked = nextBlocked,
+                    threats = nextThreats,
+                    cachedOta = cachedOta,
+                    shieldStatus = shieldStatus
                 )
             }
-            if (cachedOta == null) {
-                AutonomousThreatCache.saveCachedOtaRelease(ctx, null)
-            }
 
-            AutonomousThreatCache.setDarkModeMirror(ctx, effectiveSettings.darkMode)
+            if (initData.cachedDomains.isNotEmpty()) {
+                blocklistCache.clear()
+                blocklistCache.putAll(initData.cachedDomains)
+            }
+            localTotalScans = initData.totalScans
+            localBlocked = initData.blocked
+            localThreats = initData.threats
+            localBlocklistCount = maxOf(initData.blCount, blocklistCache.size)
+
             _uiState.update {
                 it.copy(
-                    settings = effectiveSettings,
-                    threats = mergedThreats,
-                    feeds = savedFeeds,
-                    zeroDays = savedZeroDays,
-                    autonomousSettings = autoSettings,
-                    shieldStatus = AutonomousThreatCache.getShieldStatus(ctx),
-                    stats = buildLocalStats(mergedThreats, savedZeroDays.size),
-                    availableOtaRelease = cachedOta
+                    settings = initData.effectiveSettings,
+                    threats = initData.mergedThreats,
+                    feeds = initData.savedFeeds,
+                    zeroDays = initData.savedZeroDays,
+                    autonomousSettings = initData.autoSettings,
+                    shieldStatus = initData.shieldStatus,
+                    stats = buildLocalStats(initData.mergedThreats, initData.savedZeroDays.size),
+                    availableOtaRelease = initData.cachedOta
                 )
             }
 
-            if (savedZeroDays.isEmpty()) {
+            if (initData.savedZeroDays.isEmpty()) {
                 refreshZeroDays(silent = true)
             }
 
-            val hasOtaSource = autoSettings.otaGithubRepo.isNotBlank() ||
-                autoSettings.otaDriveUrl.isNotBlank() ||
+            val hasOtaSource = initData.autoSettings.otaGithubRepo.isNotBlank() ||
+                initData.autoSettings.otaDriveUrl.isNotBlank() ||
                 BuildConfig.DEFAULT_OTA_GITHUB_REPO.isNotBlank() ||
                 BuildConfig.DEFAULT_OTA_DRIVE_URL.isNotBlank()
-            if (autoSettings.autoCheckOtaUpdates && hasOtaSource) {
+            if (initData.autoSettings.autoCheckOtaUpdates && hasOtaSource) {
                 checkOtaUpdates(silent = true)
             }
         }
     }
+
+    private data class InitPayload(
+        val effectiveSettings: AppSettings,
+        val mergedThreats: List<ThreatEvent>,
+        val savedFeeds: List<ThreatFeed>,
+        val savedZeroDays: List<ZeroDayCve>,
+        val autoSettings: AutonomousSettings,
+        val cachedDomains: Map<String, String>,
+        val blCount: Int,
+        val totalScans: Int,
+        val blocked: Int,
+        val threats: Int,
+        val cachedOta: OtaReleaseInfo?,
+        val shieldStatus: ShieldStatus
+    )
 
     fun checkOtaUpdates(silent: Boolean = false) {
         if (_uiState.value.isCheckingOta) return
@@ -340,17 +408,23 @@ class MiniSwgViewModel @JvmOverloads constructor(
 
     fun refreshAutonomousStatus() {
         val ctx = getApplication<Application>().applicationContext
-        val drained = AutonomousThreatCache.drainPendingEvents(ctx)
-        val status = AutonomousThreatCache.getShieldStatus(ctx)
-        val autoSettings = AutonomousThreatCache.loadSettings(ctx)
-        if (drained.isNotEmpty()) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val (drained, status, autoSettings) = withContext(Dispatchers.IO) {
+                Triple(
+                    AutonomousThreatCache.drainPendingEvents(ctx),
+                    AutonomousThreatCache.getShieldStatus(ctx),
+                    AutonomousThreatCache.loadSettings(ctx)
+                )
+            }
+            if (drained.isNotEmpty()) {
                 val merged = ThreatDeduplicator.deduplicateThreatList(drained + _uiState.value.threats).take(200)
                 localTotalScans = maxOf(localTotalScans, merged.size)
                 localBlocked = merged.count { it.action == "blocked" || it.action == "denied" }
                 localThreats = merged.count { it.severity == "high" || it.severity == "critical" || it.severity == "medium" }
-                store.saveThreats(merged)
-                store.saveCounters(localTotalScans, localBlocked, localThreats)
+                withContext(Dispatchers.IO) {
+                    store.saveThreats(merged)
+                    store.saveCounters(localTotalScans, localBlocked, localThreats)
+                }
                 _uiState.update {
                     it.copy(
                         threats = merged,
@@ -359,13 +433,13 @@ class MiniSwgViewModel @JvmOverloads constructor(
                         stats = buildLocalStats(merged)
                     )
                 }
-            }
-        } else {
-            _uiState.update {
-                it.copy(
-                    shieldStatus = status,
-                    autonomousSettings = autoSettings
-                )
+            } else {
+                _uiState.update {
+                    it.copy(
+                        shieldStatus = status,
+                        autonomousSettings = autoSettings
+                    )
+                }
             }
         }
     }
@@ -700,15 +774,409 @@ class MiniSwgViewModel @JvmOverloads constructor(
     }
 
     fun dismissAnalysisDialog() {
-        _uiState.update { it.copy(showAnalysisDialog = false) }
+        _uiState.update { it.copy(showAnalysisDialog = false, aiVerdictState = AiUiState.Idle, aiVerdictTargetKey = "") }
     }
 
     fun dismissEmailDialog() {
-        _uiState.update { it.copy(showEmailDialog = false) }
+        _uiState.update { it.copy(showEmailDialog = false, aiVerdictState = AiUiState.Idle, aiVerdictTargetKey = "") }
     }
 
     fun dismissSmsDialog() {
-        _uiState.update { it.copy(showSmsDialog = false) }
+        _uiState.update { it.copy(showSmsDialog = false, aiVerdictState = AiUiState.Idle, aiVerdictTargetKey = "") }
+    }
+
+    fun dismissAiVisionDialog() {
+        _uiState.update { it.copy(showAiVisionDialog = false) }
+    }
+
+    fun clearAiVerdict() {
+        _uiState.update { it.copy(aiVerdictState = AiUiState.Idle, aiVerdictTargetKey = "") }
+    }
+
+    // --- Firebase AI Logic Defense & Control Fronts ---
+
+    fun analyzeAiDefensePosture(userCommand: String = "") {
+        if (_uiState.value.aiPostureState is AiUiState.Loading) return
+        val snapshot = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(aiPostureState = AiUiState.Loading) }
+            try {
+                val posture = AiThreatDefenseEngine.synthesizeDefensePosture(
+                    stats = snapshot.stats,
+                    settings = snapshot.autonomousSettings,
+                    shieldStatus = snapshot.shieldStatus,
+                    recentThreats = snapshot.threats,
+                    activeCves = snapshot.zeroDays,
+                    userCommand = userCommand.trim()
+                )
+                _uiState.update { it.copy(aiPostureState = AiUiState.Success(posture)) }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "AI posture synthesis timed out", e)
+                _uiState.update {
+                    it.copy(aiPostureState = AiUiState.Error("La evaluación IA tardó demasiado. Inténtalo de nuevo."))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI posture synthesis failed", e)
+                _uiState.update {
+                    it.copy(aiPostureState = AiUiState.Error(e.localizedMessage ?: "No se pudo completar el análisis IA."))
+                }
+            }
+        }
+    }
+
+    fun runNetworkCompromiseAudit(withAi: Boolean = true) {
+        if (withAi && _uiState.value.aiCompromiseState is AiUiState.Loading) return
+        val ctx = getApplication<Application>().applicationContext
+        val recentEvents = _uiState.value.threats
+        val currentSettings = _uiState.value.autonomousSettings
+        viewModelScope.launch {
+            if (withAi) {
+                _uiState.update { it.copy(aiCompromiseState = AiUiState.Loading) }
+            }
+            try {
+                val snapshot = NetworkSecurityTelemetryCollector.collect(
+                    context = ctx,
+                    recentEvents = recentEvents
+                )
+                _uiState.update { it.copy(networkTelemetry = snapshot) }
+                if (withAi) {
+                    val audit = AiThreatDefenseEngine.analyzeNetworkCompromise(
+                        snapshot = snapshot,
+                        settings = currentSettings
+                    )
+                    _uiState.update { it.copy(aiCompromiseState = AiUiState.Success(audit)) }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "AI network compromise audit timed out", e)
+                if (withAi) {
+                    _uiState.update {
+                        it.copy(aiCompromiseState = AiUiState.Error("La auditoría de red con IA tardó demasiado. Reintenta."))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI network compromise audit failed", e)
+                if (withAi) {
+                    _uiState.update {
+                        it.copy(aiCompromiseState = AiUiState.Error(e.localizedMessage ?: "No se pudo auditar la red con IA."))
+                    }
+                }
+            }
+        }
+    }
+
+    fun runSecurityPocSuite() {
+        if (_uiState.value.isRunningPocSuite) return
+        val blocklistCopy = blocklistCache.toMap()
+        val whitelistCopy = _uiState.value.settings.dns.whitelist.toList()
+        val threshold = _uiState.value.autonomousSettings.autoBlockThreshold
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningPocSuite = true) }
+            try {
+                val report = withContext(Dispatchers.Default) {
+                    SecurityPocTestSites.runFullValidationSuite(
+                        extraBlocklist = blocklistCopy,
+                        whitelist = whitelistCopy,
+                        blockThreshold = threshold
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isRunningPocSuite = false,
+                        pocSuiteReport = report,
+                        statusBanner = ToastMessage(
+                            title = "Pruebas PoC completadas",
+                            message = "${report.totalPassed}/${report.totalCases} vectores aprobados (${report.passRatePercent}%)",
+                            type = if (report.totalPassed == report.totalCases) "success" else "warning"
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "PoC validation suite failed", e)
+                _uiState.update {
+                    it.copy(
+                        isRunningPocSuite = false,
+                        statusBanner = ToastMessage(
+                            title = "Error en pruebas PoC",
+                            message = e.localizedMessage ?: "No se pudo completar la batería de pruebas",
+                            type = "error"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyAllAiPlaybooks(playbooks: List<AiDefenseAction>) {
+        val pending = playbooks.filter { it.id !in _uiState.value.aiAppliedActionIds }
+        if (pending.isEmpty()) return
+        val ctx = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            var nextAuto = _uiState.value.autonomousSettings
+            var nextAppSettings = _uiState.value.settings
+            var shouldSyncFeeds = false
+            var shouldSyncSpam = false
+            val appliedIds = LinkedHashSet<String>()
+
+            pending.forEach { action ->
+                val res = AiThreatJsonParser.applyActionToSettings(nextAuto, action)
+                nextAuto = res.updatedSettings
+                res.updatedDnsThreshold?.let { th ->
+                    nextAppSettings = nextAppSettings.copy(dns = nextAppSettings.dns.copy(blockThreshold = th))
+                }
+                res.updatedTlsStrict?.let { strict ->
+                    nextAppSettings = nextAppSettings.copy(tls = nextAppSettings.tls.copy(strictCertCheck = strict))
+                }
+                if (res.triggerSyncFeeds) shouldSyncFeeds = true
+                if (res.triggerSyncPublicSpam) shouldSyncSpam = true
+                appliedIds.add(action.id)
+            }
+
+            withContext(Dispatchers.IO) {
+                AutonomousThreatCache.saveSettings(ctx, nextAuto)
+                if (nextAppSettings != _uiState.value.settings) {
+                    store.saveSettings(nextAppSettings)
+                }
+            }
+            val refreshedStatus = withContext(Dispatchers.IO) {
+                AutonomousThreatCache.getShieldStatus(ctx)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    autonomousSettings = nextAuto,
+                    settings = nextAppSettings,
+                    shieldStatus = refreshedStatus,
+                    aiAppliedActionIds = state.aiAppliedActionIds + appliedIds,
+                    statusBanner = ToastMessage(
+                        title = "Configuración IA aplicada",
+                        message = "${appliedIds.size} ajuste(s) actualizados automáticamente",
+                        type = "success"
+                    )
+                )
+            }
+            if (shouldSyncFeeds) syncAllFeeds()
+            if (shouldSyncSpam) syncPublicSpamPhoneFeeds()
+        }
+    }
+
+    fun analyzeScreenshotEvidence(
+        uri: Uri,
+        contextHint: String = "Captura de pantalla sospechosa (SMS, WhatsApp, correo, llamada o QR)"
+    ) {
+        val ctx = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiVisionState = AiUiState.Loading,
+                    showAiVisionDialog = true
+                )
+            }
+            try {
+                val verdict = AiThreatDefenseEngine.analyzeVisualEvidence(ctx, uri, contextHint)
+                recordEvent(
+                    target = verdict.detectedDomain.ifBlank { verdict.detectedPhone.ifBlank { "Captura analizada" } },
+                    threatType = "ai_vision_${verdict.threatVector.lowercase()}",
+                    severity = verdict.verdictCode.lowercase(),
+                    action = if (verdict.riskScore >= _uiState.value.autonomousSettings.autoBlockThreshold) "blocked" else "warned",
+                    score = verdict.riskScore.toDouble(),
+                    source = "Radar Visual IA",
+                    reason = verdict.headline
+                )
+                _uiState.update {
+                    it.copy(aiVisionState = AiUiState.Success(verdict))
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "AI visual evidence analysis timed out", e)
+                _uiState.update {
+                    it.copy(aiVisionState = AiUiState.Error("El análisis visual IA agotó el tiempo de espera."))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI visual evidence analysis failed", e)
+                _uiState.update {
+                    it.copy(aiVisionState = AiUiState.Error(e.localizedMessage ?: "Error al analizar la captura con IA."))
+                }
+            }
+        }
+    }
+
+    fun analyzeUrlWithAi(score: ReputationScore) {
+        val key = "url:${score.domain}"
+        launchVerdict(key) { AiThreatDefenseEngine.evaluateUrlAndPolicy(score) }
+    }
+
+    fun analyzeSmsWithAi(result: SmsAnalysisResult) {
+        val key = "sms:${result.messageHashSha256.take(12)}"
+        launchVerdict(key) { AiThreatDefenseEngine.evaluateSms(result) }
+    }
+
+    fun analyzeEmailWithAi(result: EmailAnalysisResult) {
+        val key = "email:${result.fromAddress}"
+        launchVerdict(key) { AiThreatDefenseEngine.evaluateEmail(result) }
+    }
+
+    fun analyzeEventWithAi(event: ThreatEvent) {
+        val key = "event:${event.id}"
+        launchVerdict(key) { AiThreatDefenseEngine.evaluateThreatEvent(event) }
+    }
+
+    private fun launchVerdict(key: String, call: suspend () -> AiDefenseVerdict) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(aiVerdictTargetKey = key, aiVerdictState = AiUiState.Loading) }
+            try {
+                val verdict = call()
+                _uiState.update { it.copy(aiVerdictTargetKey = key, aiVerdictState = AiUiState.Success(verdict)) }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "AI verdict timed out for $key", e)
+                _uiState.update {
+                    it.copy(aiVerdictState = AiUiState.Error("La evaluación IA tardó demasiado. Inténtalo de nuevo."))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI verdict failed for $key", e)
+                _uiState.update {
+                    it.copy(aiVerdictState = AiUiState.Error(e.localizedMessage ?: "Error al consultar el motor IA."))
+                }
+            }
+        }
+    }
+
+    fun triageZeroDayWithAi(cve: ZeroDayCve) {
+        val current = _uiState.value.aiCveTriages[cve.cveId]
+        if (current is AiUiState.Loading) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(aiCveTriages = it.aiCveTriages + (cve.cveId to AiUiState.Loading))
+            }
+            try {
+                val triage = AiThreatDefenseEngine.triageZeroDayCve(cve)
+                _uiState.update {
+                    it.copy(aiCveTriages = it.aiCveTriages + (cve.cveId to AiUiState.Success(triage)))
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "AI CVE triage timed out for ${cve.cveId}", e)
+                _uiState.update {
+                    it.copy(
+                        aiCveTriages = it.aiCveTriages + (cve.cveId to AiUiState.Error("Tiempo agotado al evaluar ${cve.cveId}."))
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI CVE triage failed for ${cve.cveId}", e)
+                _uiState.update {
+                    it.copy(
+                        aiCveTriages = it.aiCveTriages + (cve.cveId to AiUiState.Error(e.localizedMessage ?: "Error al evaluar CVE."))
+                    )
+                }
+            }
+        }
+    }
+
+    fun executeAiDefenseAction(
+        action: AiDefenseAction,
+        onOpenFraudReport: () -> Unit = {}
+    ) {
+        val ctx = getApplication<Application>().applicationContext
+        val resolution = AiThreatJsonParser.applyActionToSettings(_uiState.value.autonomousSettings, action)
+
+        viewModelScope.launch {
+            var openedFraudReport = false
+            var nextAppSettings = _uiState.value.settings
+            resolution.updatedDnsThreshold?.let { th ->
+                nextAppSettings = nextAppSettings.copy(dns = nextAppSettings.dns.copy(blockThreshold = th))
+            }
+            resolution.updatedTlsStrict?.let { strict ->
+                nextAppSettings = nextAppSettings.copy(tls = nextAppSettings.tls.copy(strictCertCheck = strict))
+            }
+            withContext(Dispatchers.IO) {
+                if (resolution.updatedSettings != _uiState.value.autonomousSettings) {
+                    AutonomousThreatCache.saveSettings(ctx, resolution.updatedSettings)
+                }
+                if (nextAppSettings != _uiState.value.settings) {
+                    store.saveSettings(nextAppSettings)
+                }
+                resolution.blockedDomain?.let { dom ->
+                    val blocked = AutonomousThreatCache.addBlockedDomain(ctx, dom, "Defensa IA")
+                    if (blocked.isNotBlank()) {
+                        synchronized(blocklistCache) {
+                            blocklistCache.putIfAbsent(blocked, "Defensa IA")
+                        }
+                    }
+                }
+                resolution.trustedDomain?.let { dom ->
+                    val clean = AutonomousThreatCache.addTrustedDomain(ctx, dom)
+                    if (clean.isNotBlank()) {
+                        synchronized(blocklistCache) {
+                            blocklistCache.remove(clean)
+                        }
+                        val updatedWhitelist = (nextAppSettings.dns.whitelist + clean).distinct()
+                        nextAppSettings = nextAppSettings.copy(dns = nextAppSettings.dns.copy(whitelist = updatedWhitelist))
+                        store.saveSettings(nextAppSettings)
+                    }
+                }
+                resolution.trustedPhone?.let { phone ->
+                    AutonomousThreatCache.addTrustedPhone(ctx, phone)
+                }
+            }
+
+            if (resolution.reportPhoneDraft != null || resolution.reportDomainDraft != null) {
+                val rawPhone = resolution.reportPhoneDraft.orEmpty()
+                val e164 = if (rawPhone.isNotBlank()) SmishingAnalyzer.normalizeToE164(rawPhone) else ""
+                _uiState.update {
+                    it.copy(
+                        showAiVisionDialog = false,
+                        showSmsDialog = false,
+                        showEmailDialog = false,
+                        pendingFraudDraft = PendingFraudDraft(
+                            phoneNumber = e164.ifBlank { rawPhone },
+                            channelType = if (e164.isNotBlank()) FraudChannelType.SMS else FraudChannelType.RCS,
+                            threatVector = FraudThreatVector.SMISHING,
+                            reason = resolution.reportReasonDraft.orEmpty(),
+                            landingUrlDomain = resolution.reportDomainDraft.orEmpty()
+                        )
+                    )
+                }
+                openedFraudReport = true
+            }
+
+            localBlocklistCount = maxOf(localBlocklistCount, blocklistCache.size)
+            val refreshedStatus = withContext(Dispatchers.IO) {
+                AutonomousThreatCache.getShieldStatus(ctx)
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    autonomousSettings = resolution.updatedSettings,
+                    settings = nextAppSettings,
+                    shieldStatus = refreshedStatus,
+                    stats = buildLocalStats(state.threats),
+                    aiAppliedActionIds = state.aiAppliedActionIds + action.id,
+                    statusBanner = ToastMessage(
+                        title = resolution.statusTitle,
+                        message = resolution.statusMessage,
+                        type = if (resolution.blockedDomain != null || resolution.updatedSettings != state.autonomousSettings || nextAppSettings != state.settings) "success" else "info"
+                    )
+                )
+            }
+
+            if (resolution.triggerSyncFeeds) {
+                syncAllFeeds()
+            }
+            if (resolution.triggerSyncPublicSpam) {
+                syncPublicSpamPhoneFeeds()
+            }
+            if (openedFraudReport) {
+                onOpenFraudReport()
+            }
+        }
     }
 
     private suspend fun recordEvent(

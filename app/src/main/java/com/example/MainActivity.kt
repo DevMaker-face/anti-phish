@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -100,6 +103,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontWeight
+import com.example.data.ai.configureAppCheck
 import com.example.data.autonomous.AutonomousThreatCache
 import com.example.data.autonomous.OtaUpdateManager
 import com.example.data.autonomous.ThreatFeedSyncJobService
@@ -108,6 +112,7 @@ import com.example.data.i18n.AppLanguage
 import com.example.data.i18n.AppLocaleHelper
 import com.example.data.model.AppDestination
 import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.components.AiVisionInspectorDialog
 import com.example.ui.components.AnalysisResultDialog
 import com.example.ui.components.EmailAnalysisDialog
 import com.example.ui.components.SmsAnalysisDialog
@@ -148,12 +153,17 @@ class MainActivity : ComponentActivity() {
     private val incomingReportCallState = mutableStateOf<Pair<String, String>?>(null)
 
     override fun attachBaseContext(newBase: Context) {
-        val lang = AppLanguage.fromTag(AutonomousThreatCache.getAppLanguageTag(newBase))
+        val tag = runCatching { AutonomousThreatCache.getAppLanguageTag(newBase) }.getOrDefault("")
+        val lang = AppLanguage.fromTag(tag)
         super.attachBaseContext(AppLocaleHelper.createLocalizedContext(newBase, lang))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before setContent, ViewModels, or any Firebase call.
+        configureAppCheck(this, intent)
+
         enableEdgeToEdge()
         ThreatFeedSyncJobService.schedulePeriodicSync(this)
         consumeIntent(intent)
@@ -239,6 +249,13 @@ private fun MiniSwgApp(
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var localToast by remember { mutableStateOf<ToastMessage?>(null) }
     var showManualDialog by rememberSaveable { mutableStateOf(false) }
+    val visionPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.analyzeScreenshotEvidence(uri)
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
@@ -590,6 +607,27 @@ private fun MiniSwgApp(
                                         onNavigateToShieldsConfig = {
                                             configInitialTab = "shields"
                                             navigateTo(AppDestination.CONFIG)
+                                        },
+                                        onRunAiPostureScan = { cmd -> viewModel.analyzeAiDefensePosture(cmd) },
+                                        onExecuteAiAction = { action ->
+                                            viewModel.executeAiDefenseAction(action) {
+                                                navigateTo(AppDestination.FRAUD_NUMBERS)
+                                            }
+                                        },
+                                        onApplyAllAiPlaybooks = { playbooks ->
+                                            viewModel.applyAllAiPlaybooks(playbooks)
+                                        },
+                                        onPickScreenshotForAi = { uri ->
+                                            viewModel.analyzeScreenshotEvidence(uri)
+                                        },
+                                        onRunNetworkAudit = {
+                                            viewModel.runNetworkCompromiseAudit(withAi = true)
+                                        },
+                                        onRunPocSuite = {
+                                            viewModel.runSecurityPocSuite()
+                                        },
+                                        onTestUrlSample = { sampleUrl ->
+                                            viewModel.analyzeUrl(sampleUrl)
                                         }
                                     )
                                 }
@@ -599,7 +637,14 @@ private fun MiniSwgApp(
                                         onSyncFeeds = { viewModel.syncAllFeeds() },
                                         onRefreshZeroDays = { viewModel.refreshZeroDays() },
                                         onClearThreats = { viewModel.clearThreats() },
-                                        onTrustEvent = { viewModel.trustFromThreatEvent(it) }
+                                        onTrustEvent = { viewModel.trustFromThreatEvent(it) },
+                                        onTriageCveWithAi = { viewModel.triageZeroDayWithAi(it) },
+                                        onAnalyzeEventWithAi = { viewModel.analyzeEventWithAi(it) },
+                                        onExecuteAiAction = { action ->
+                                            viewModel.executeAiDefenseAction(action) {
+                                                navigateTo(AppDestination.FRAUD_NUMBERS)
+                                            }
+                                        }
                                     )
                                 }
                                 composable(AppDestination.FRAUD_NUMBERS.route) {
@@ -610,7 +655,13 @@ private fun MiniSwgApp(
                                         onDraftConsumed = { viewModel.consumePendingFraudDraft() },
                                         onCommunityCountChanged = { viewModel.updateCommunityCount(it) },
                                         onCommunityReportsSynced = { viewModel.syncCommunityNumbersCache(it) },
-                                        onToast = { localToast = it }
+                                        onToast = { localToast = it },
+                                        onPickScreenshotForAi = { uri ->
+                                            viewModel.analyzeScreenshotEvidence(
+                                                uri = uri,
+                                                contextHint = "Captura de llamada, SMS o estafa para reporte comunitario E.164"
+                                            )
+                                        }
                                     )
                                 }
                                 composable(AppDestination.CONFIG.route) {
@@ -626,6 +677,7 @@ private fun MiniSwgApp(
                                         onSaveOtaSources = { gh, drv, auto -> viewModel.saveOtaSources(gh, drv, auto) },
                                         onCheckOtaNow = { viewModel.checkOtaUpdates(silent = false) },
                                         onOpenOtaDialog = { viewModel.openOtaDialogIfAvailable() },
+                                        onOpenAiRadar = { navigateTo(AppDestination.DASHBOARD) },
                                         onToast = { localToast = it }
                                     )
                                 }
@@ -659,28 +711,77 @@ private fun MiniSwgApp(
     }
 
     if (state.showAnalysisDialog && state.latestAnalysis != null) {
+        val urlKey = "url:${state.latestAnalysis.domain}"
+        val urlAiState = if (state.aiVerdictTargetKey == urlKey) state.aiVerdictState else com.example.data.ai.AiUiState.Idle
         AnalysisResultDialog(
             score = state.latestAnalysis,
+            aiVerdictState = urlAiState,
+            appliedActionIds = state.aiAppliedActionIds,
+            onRunAiAnalysis = { viewModel.analyzeUrlWithAi(state.latestAnalysis) },
+            onExecuteAiAction = { action ->
+                viewModel.executeAiDefenseAction(action) {
+                    viewModel.dismissAnalysisDialog()
+                    navigateTo(AppDestination.FRAUD_NUMBERS)
+                }
+            },
             onDismiss = { viewModel.dismissAnalysisDialog() }
         )
     }
 
     if (state.showEmailDialog && state.latestEmailAnalysis != null) {
+        val emailKey = "email:${state.latestEmailAnalysis.fromAddress}"
+        val emailAiState = if (state.aiVerdictTargetKey == emailKey) state.aiVerdictState else com.example.data.ai.AiUiState.Idle
         EmailAnalysisDialog(
             result = state.latestEmailAnalysis,
+            aiVerdictState = emailAiState,
+            appliedActionIds = state.aiAppliedActionIds,
+            onRunAiAnalysis = { viewModel.analyzeEmailWithAi(state.latestEmailAnalysis) },
+            onExecuteAiAction = { action ->
+                viewModel.executeAiDefenseAction(action) {
+                    navigateTo(AppDestination.FRAUD_NUMBERS)
+                }
+            },
             onDismiss = { viewModel.dismissEmailDialog() }
         )
     }
 
     if (state.showSmsDialog && state.latestSmsAnalysis != null) {
+        val smsKey = "sms:${state.latestSmsAnalysis.messageHashSha256.take(12)}"
+        val smsAiState = if (state.aiVerdictTargetKey == smsKey) state.aiVerdictState else com.example.data.ai.AiUiState.Idle
         SmsAnalysisDialog(
             result = state.latestSmsAnalysis,
+            aiVerdictState = smsAiState,
+            appliedActionIds = state.aiAppliedActionIds,
+            onRunAiAnalysis = { viewModel.analyzeSmsWithAi(state.latestSmsAnalysis) },
+            onExecuteAiAction = { action ->
+                viewModel.executeAiDefenseAction(action) {
+                    navigateTo(AppDestination.FRAUD_NUMBERS)
+                }
+            },
             onReportToCommunity = {
                 viewModel.dismissSmsDialog()
                 viewModel.prepareFraudReportFromSms(state.latestSmsAnalysis)
                 navigateTo(AppDestination.FRAUD_NUMBERS)
             },
             onDismiss = { viewModel.dismissSmsDialog() }
+        )
+    }
+
+    if (state.showAiVisionDialog) {
+        AiVisionInspectorDialog(
+            visionState = state.aiVisionState,
+            appliedActionIds = state.aiAppliedActionIds,
+            onExecuteAction = { action ->
+                viewModel.executeAiDefenseAction(action) {
+                    navigateTo(AppDestination.FRAUD_NUMBERS)
+                }
+            },
+            onPickAnother = {
+                visionPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDismiss = { viewModel.dismissAiVisionDialog() }
         )
     }
 

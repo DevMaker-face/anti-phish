@@ -358,14 +358,19 @@ class MiniSwgDnsVpnService : VpnService() {
 
         val dnsResponse: ByteArray = when {
             blockedSource != null -> {
+                recordDnsTelemetry(domain, blocked = true, reason = blockedSource)
                 recordBlockedDns(domain, blockedSource)
                 buildErrorResponse(dnsQuery, rcode = RCODE_NXDOMAIN)
             }
             zeroDayReason != null -> {
+                recordDnsTelemetry(domain, blocked = true, reason = "Zero-Day: $zeroDayReason")
                 recordBlockedDns(domain, "Heurística Zero-Day: $zeroDayReason")
                 buildErrorResponse(dnsQuery, rcode = RCODE_NXDOMAIN)
             }
             else -> {
+                if (domain.isNotBlank()) {
+                    recordDnsTelemetry(domain, blocked = false, reason = "")
+                }
                 val resolved = resolveUpstreamWithFallback(dnsQuery, settings.useQuad9Dns)
                 val safePayload = resolved ?: buildErrorResponse(dnsQuery, rcode = RCODE_SERVFAIL)
                 if (safePayload.size > MAX_DNS_UDP_PAYLOAD) {
@@ -813,6 +818,40 @@ class MiniSwgDnsVpnService : VpnService() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        private const val MAX_TELEMETRY_ENTRIES = 64
+        private val dnsTelemetryRing = java.util.concurrent.ConcurrentLinkedDeque<DnsQueryTelemetry>()
+
+        data class DnsQueryTelemetry(
+            val domain: String,
+            val blocked: Boolean,
+            val reason: String,
+            val riskScore: Int,
+            val entropy: Double,
+            val timestampMillis: Long
+        )
+
+        fun recordDnsTelemetry(domain: String, blocked: Boolean, reason: String) {
+            if (domain.isBlank()) return
+            val risk = com.example.data.engine.SecurityPocTestSites.analyzeDnsQueryRisk(domain)
+            dnsTelemetryRing.addFirst(
+                DnsQueryTelemetry(
+                    domain = domain.take(120),
+                    blocked = blocked,
+                    reason = reason.take(120),
+                    riskScore = risk.riskScore,
+                    entropy = risk.entropy,
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
+            while (dnsTelemetryRing.size > MAX_TELEMETRY_ENTRIES) {
+                dnsTelemetryRing.pollLast()
+            }
+        }
+
+        fun snapshotRecentDnsQueries(limit: Int = 30): List<DnsQueryTelemetry> {
+            return dnsTelemetryRing.take(limit)
+        }
 
         private fun ensureVpnChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

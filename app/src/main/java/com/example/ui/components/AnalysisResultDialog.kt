@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.ai.AiDefenseAction
+import com.example.data.ai.AiDefenseVerdict
+import com.example.data.ai.AiUiState
 import com.example.data.model.ReputationScore
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSwgColors
@@ -57,6 +60,10 @@ import kotlin.math.roundToInt
 @Composable
 fun AnalysisResultDialog(
     score: ReputationScore,
+    aiVerdictState: AiUiState<AiDefenseVerdict> = AiUiState.Idle,
+    appliedActionIds: Set<String> = emptySet(),
+    onRunAiAnalysis: () -> Unit = {},
+    onExecuteAiAction: (AiDefenseAction) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val swg = LocalSwgColors.current
@@ -191,6 +198,15 @@ fun AnalysisResultDialog(
                             )
                         }
                     }
+
+                    // Interactive AI Tactical Verdict & One-Tap Controls
+                    AiVerdictVisualPanel(
+                        verdictState = aiVerdictState,
+                        appliedActionIds = appliedActionIds,
+                        onRunAnalysis = onRunAiAnalysis,
+                        onExecuteAction = onExecuteAiAction,
+                        buttonLabel = "Acción inteligente IA"
+                    )
 
                     // OPA Policy Decision
                     score.policyDecision?.let { decision ->

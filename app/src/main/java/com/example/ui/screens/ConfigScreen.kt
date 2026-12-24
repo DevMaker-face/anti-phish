@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,30 +21,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import android.app.Activity
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +69,7 @@ import com.example.data.model.DnsConfig
 import com.example.data.model.TlsConfig
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.performSignOut
+import com.example.ui.components.AiPolicySummaryPills
 import com.example.ui.components.AutonomousProtectionCard
 import com.example.ui.components.PageHeader
 import com.example.ui.components.SwgCard
@@ -79,6 +78,13 @@ import com.example.ui.viewmodel.MiniSwgUiState
 import com.example.ui.viewmodel.ToastMessage
 import com.google.firebase.auth.FirebaseUser
 
+/**
+ * Streamlined AI-first Config screen:
+ *  1. AI-managed policy summary + 1-tap navigation to Radar IA.
+ *  2. Android OS Permissions & Roles (cannot be granted by AI — requires explicit user consent).
+ *  3. Essentials: Language, Google Account (for community directory), and OTA Updates.
+ *  4. Collapsed-by-default Manual Override drawer preserving full granular DNS/TLS/shield controls.
+ */
 @Composable
 fun ConfigScreen(
     state: MiniSwgUiState,
@@ -92,6 +98,7 @@ fun ConfigScreen(
     onSaveOtaSources: (githubRepo: String, driveUrl: String, autoCheck: Boolean) -> Unit,
     onCheckOtaNow: () -> Unit,
     onOpenOtaDialog: () -> Unit,
+    onOpenAiRadar: () -> Unit = {},
     onToast: (ToastMessage) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -100,12 +107,13 @@ fun ConfigScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var activeTab by rememberSaveable { mutableStateOf(initialTab.ifBlank { "shields" }) }
-    LaunchedEffect(initialTab) {
-        if (initialTab.isNotBlank()) activeTab = initialTab
-    }
     var isAuthLoading by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showOtaSources by rememberSaveable { mutableStateOf(false) }
+    var showManualOverride by rememberSaveable {
+        mutableStateOf(initialTab == "dns" || initialTab == "tls")
+    }
+
     val currentLanguage = remember(state.autonomousSettings.appLanguageTag) {
         AppLanguage.fromTag(state.autonomousSettings.appLanguageTag)
     }
@@ -135,7 +143,11 @@ fun ConfigScreen(
         tlsPinning = state.settings.tls.pinningExceptions.joinToString("\n")
     }
 
-    LaunchedEffect(state.autonomousSettings.otaGithubRepo, state.autonomousSettings.otaDriveUrl, state.autonomousSettings.autoCheckOtaUpdates) {
+    LaunchedEffect(
+        state.autonomousSettings.otaGithubRepo,
+        state.autonomousSettings.otaDriveUrl,
+        state.autonomousSettings.autoCheckOtaUpdates
+    ) {
         otaAutoCheck = state.autonomousSettings.autoCheckOtaUpdates
         if (state.autonomousSettings.otaGithubRepo.isNotBlank()) {
             otaGithubRepo = state.autonomousSettings.otaGithubRepo
@@ -148,7 +160,7 @@ fun ConfigScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             PageHeader(
@@ -157,449 +169,135 @@ fun ConfigScreen(
             )
         }
 
+        // 1. AI-managed active defense policy summary
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = activeTab == "shields",
-                    onClick = { activeTab = "shields" },
-                    label = { Text(stringResource(R.string.tab_shields)) },
-                    leadingIcon = { Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("config_tab_shields")
-                )
-                FilterChip(
-                    selected = activeTab == "dns",
-                    onClick = { activeTab = "dns" },
-                    label = { Text(stringResource(R.string.tab_dns)) },
-                    leadingIcon = { Icon(Icons.Outlined.Router, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("config_tab_dns")
-                )
-                FilterChip(
-                    selected = activeTab == "tls",
-                    onClick = { activeTab = "tls" },
-                    label = { Text("TLS") },
-                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("config_tab_tls")
-                )
-                FilterChip(
-                    selected = activeTab == "account",
-                    onClick = { activeTab = "account" },
-                    label = { Text("Cuenta") },
-                    leadingIcon = { Icon(Icons.Outlined.AccountCircle, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("config_tab_account")
-                )
-            }
-        }
-
-        when (activeTab) {
-            "shields" -> item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SwgCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Language,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.language_row_title),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                                Text(
-                                    text = currentLanguage.nativeLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { showLanguageDialog = true },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("select_language_button"),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(stringResource(R.string.language_change_btn))
-                            }
-                        }
-                    }
-
-                    AutonomousProtectionCard(
-                        shieldStatus = state.shieldStatus,
-                        autonomousSettings = state.autonomousSettings,
-                        onUpdateSettings = onUpdateAutonomousSettings,
-                        onRefreshStatus = onRefreshAutonomousStatus,
-                        showAdvancedToggles = true,
-                        onSyncPublicSpam = onSyncPublicSpam,
-                        isSyncingPublicSpam = state.isSyncingPublicSpam
-                    )
-
-                    SwgCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SystemUpdate,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.ota_card_title),
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Text(
-                                        text = "Versión instalada: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                state.availableOtaRelease?.let { update ->
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = swg.infoBg,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clickable { onOpenOtaDialog() }
-                                            .testTag("ota_available_badge")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = update.formattedVersion,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = swg.info
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider(color = swg.border)
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.ota_auto_check_title),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.ota_auto_check_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = otaAutoCheck,
-                                    onCheckedChange = { checked ->
-                                        otaAutoCheck = checked
-                                        onSaveOtaSources(otaGithubRepo, otaDriveUrl, checked)
-                                    },
-                                    modifier = Modifier.testTag("toggle_auto_ota_updates")
-                                )
-                            }
-
-                            OutlinedTextField(
-                                value = otaGithubRepo,
-                                onValueChange = { otaGithubRepo = it },
-                                label = { Text(stringResource(R.string.ota_github_repo_label)) },
-                                placeholder = { Text("inse-eirl/mini-swg") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ota_github_repo_input"),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-
-                            OutlinedTextField(
-                                value = otaDriveUrl,
-                                onValueChange = { otaDriveUrl = it },
-                                label = { Text(stringResource(R.string.ota_drive_url_label)) },
-                                placeholder = { Text("https://drive.google.com/file/d/.../view") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ota_drive_url_input"),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { onSaveOtaSources(otaGithubRepo, otaDriveUrl, otaAutoCheck) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("save_ota_sources_button"),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(stringResource(R.string.ota_save_sources_btn))
-                                }
-                                Button(
-                                    onClick = onCheckOtaNow,
-                                    enabled = !state.isCheckingOta,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("check_ota_now_button"),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    if (state.isCheckingOta) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(stringResource(R.string.ota_checking_btn))
-                                    } else {
-                                        Text(stringResource(R.string.ota_check_now_btn))
-                                    }
-                                }
-                            }
-
-                            state.otaCheckResult?.let { res ->
-                                val statusText = when {
-                                    res.availableUpdate != null ->
-                                        "Disponible: ${res.availableUpdate.formattedVersion} en ${res.availableUpdate.source.displayName}"
-                                    !res.errorMessage.isNullOrBlank() -> res.errorMessage
-                                    else -> "Sin novedades · GitHub: ${res.githubLatest?.formattedVersion ?: "—"} · Drive: ${res.driveLatest?.formattedVersion ?: "—"}"
-                                }
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (res.availableUpdate != null) swg.info else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            "dns" -> item {
-                SwgCard {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Motor de protección en el dispositivo",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                        HorizontalDivider(color = swg.border)
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Análisis DNS sobre HTTPS activo", style = MaterialTheme.typography.bodyLarge)
-                                Switch(
-                                    checked = dnsEnabled,
-                                    onCheckedChange = { dnsEnabled = it },
-                                    modifier = Modifier.testTag("config_dns_enabled_switch")
-                                )
-                            }
-                            OutlinedTextField(
-                                value = dnsUpstream,
-                                onValueChange = { dnsUpstream = it },
-                                label = { Text("Servidores DNS de referencia (uno por línea)") },
-                                minLines = 3,
-                                maxLines = 5,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("config_dns_upstream_input"),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            OutlinedTextField(
-                                value = dnsThreshold,
-                                onValueChange = { dnsThreshold = it.filter { c -> c.isDigit() } },
-                                label = { Text("Umbral de bloqueo (0-100)") },
-                                supportingText = { Text("Dominios con riesgo >= este valor se marcan como bloqueados.") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("config_dns_threshold_input"),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            OutlinedTextField(
-                                value = dnsWhitelist,
-                                onValueChange = { dnsWhitelist = it },
-                                label = { Text("Whitelist (dominios confiables)") },
-                                minLines = 4,
-                                maxLines = 8,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("config_dns_whitelist_input"),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            Button(
-                                onClick = {
-                                    onSaveDns(
-                                        DnsConfig(
-                                            enabled = dnsEnabled,
-                                            upstreamDns = dnsUpstream.lines().map { it.trim() }.filter { it.isNotEmpty() },
-                                            blockThreshold = dnsThreshold.toIntOrNull()?.coerceIn(0, 100) ?: 70,
-                                            whitelist = dnsWhitelist.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                                        )
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("save_dns_config_button"),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Guardar ajustes locales")
-                            }
-                            if (state.configSaveSection == "dns" && !state.configSaveMessage.isNullOrBlank()) {
-                                Text(
-                                    text = state.configSaveMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = swg.success
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            "tls" -> item {
-                SwgCard {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Verificación TLS y Certificate Pinning",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                        HorizontalDivider(color = swg.border)
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Validación estricta de certificados", style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        "Rechaza certificados autofirmados o caducados en análisis web.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = tlsStrict,
-                                    onCheckedChange = { tlsStrict = it },
-                                    modifier = Modifier.testTag("config_tls_strict_switch")
-                                )
-                            }
-                            OutlinedTextField(
-                                value = tlsPinning,
-                                onValueChange = { tlsPinning = it },
-                                label = { Text("Lista de dominios con Certificate Pinning") },
-                                supportingText = { Text("Referencia de servicios sensibles protegidos.") },
-                                minLines = 6,
-                                maxLines = 12,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("config_tls_pinning_input"),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            Button(
-                                onClick = {
-                                    onSaveTls(
-                                        TlsConfig(
-                                            strictCertCheck = tlsStrict,
-                                            pinningExceptions = tlsPinning.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                                        )
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("save_tls_config_button"),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Guardar ajustes TLS")
-                            }
-                            if (state.configSaveSection == "tls" && !state.configSaveMessage.isNullOrBlank()) {
-                                Text(
-                                    text = state.configSaveMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = swg.success
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            else -> item {
-                SwgCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            SwgCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Cuenta para el directorio compartido",
-                            style = MaterialTheme.typography.titleMedium
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Text(
-                            text = "Las alertas externas (Telegram, Discord, ntfy, SMTP, Webhook) y sus API keys fueron eliminadas porque la protección ocurre localmente en este dispositivo. Tu cuenta de Google solo se usa para leer/reportar números fraudulentos compartidos.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        HorizontalDivider(color = swg.border)
-
-                        if (currentUser != null) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = currentUser.displayName ?: "Usuario conectado",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                                text = "Política gestionada por IA",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = currentUser.email.orEmpty(),
+                                text = "Umbrales, DNS, TLS y filtros se ajustan desde el Radar IA.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                    AiPolicySummaryPills(
+                        settings = state.autonomousSettings,
+                        tlsStrictEnabled = state.settings.tls.strictCertCheck
+                    )
+                    Button(
+                        onClick = onOpenAiRadar,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("config_open_ai_radar_button"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Configurar con IA en Radar")
+                    }
+                }
+            }
+        }
+
+        // 2. Android OS Permissions & Roles (manual consent required by OS)
+        item {
+            AutonomousProtectionCard(
+                shieldStatus = state.shieldStatus,
+                autonomousSettings = state.autonomousSettings,
+                onUpdateSettings = onUpdateAutonomousSettings,
+                onRefreshStatus = onRefreshAutonomousStatus,
+                showAdvancedToggles = false,
+                onSyncPublicSpam = onSyncPublicSpam,
+                isSyncingPublicSpam = state.isSyncingPublicSpam
+            )
+        }
+
+        // 3. Essentials: Language + Google Account
+        item {
+            SwgCard {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.language_row_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = currentLanguage.nativeLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showLanguageDialog = true },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("select_language_button"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(stringResource(R.string.language_change_btn))
+                        }
+                    }
+                    HorizontalDivider(color = swg.border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentUser?.displayName ?: "Cuenta Google (Comunidad)",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = currentUser?.email ?: "Conéctate para reportar números fraudulentos",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (currentUser != null) {
                             OutlinedButton(
                                 onClick = {
                                     performSignOut(credentialManager, scope) {
@@ -607,14 +305,13 @@ fun ConfigScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .fillMaxWidth()
                                     .height(48.dp)
                                     .testTag("sign_out_button"),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Cerrar sesión")
+                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Salir")
                             }
                         } else {
                             Button(
@@ -637,18 +334,356 @@ fun ConfigScreen(
                                 },
                                 enabled = !isAuthLoading,
                                 modifier = Modifier
-                                    .fillMaxWidth()
                                     .height(48.dp)
                                     .testTag("config_google_sign_in_button"),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 if (isAuthLoading) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                 } else {
-                                    Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Acceder")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Compact OTA Updates Card
+        item {
+            SwgCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.ota_card_title),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        state.availableOtaRelease?.let { update ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = swg.infoBg,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onOpenOtaDialog() }
+                                    .testTag("ota_available_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = update.formattedVersion,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = swg.info
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onCheckOtaNow,
+                            enabled = !state.isCheckingOta,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("check_ota_now_button"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            if (state.isCheckingOta) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.ota_checking_btn))
+                            } else {
+                                Text(stringResource(R.string.ota_check_now_btn))
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { showOtaSources = !showOtaSources },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("toggle_ota_sources_button"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(if (showOtaSources) "Ocultar" else "Fuentes")
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showOtaSources) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HorizontalDivider(color = swg.border)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ota_auto_check_title),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = otaAutoCheck,
+                                    onCheckedChange = { checked ->
+                                        otaAutoCheck = checked
+                                        onSaveOtaSources(otaGithubRepo, otaDriveUrl, checked)
+                                    },
+                                    modifier = Modifier.testTag("toggle_auto_ota_updates")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = otaGithubRepo,
+                                onValueChange = { otaGithubRepo = it },
+                                label = { Text(stringResource(R.string.ota_github_repo_label)) },
+                                placeholder = { Text("inse-eirl/mini-swg") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ota_github_repo_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            OutlinedTextField(
+                                value = otaDriveUrl,
+                                onValueChange = { otaDriveUrl = it },
+                                label = { Text(stringResource(R.string.ota_drive_url_label)) },
+                                placeholder = { Text("https://drive.google.com/file/d/.../view") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ota_drive_url_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            OutlinedButton(
+                                onClick = { onSaveOtaSources(otaGithubRepo, otaDriveUrl, otaAutoCheck) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("save_ota_sources_button"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(stringResource(R.string.ota_save_sources_btn))
+                            }
+                        }
+                    }
+
+                    state.otaCheckResult?.let { res ->
+                        val statusText = when {
+                            res.availableUpdate != null ->
+                                "Disponible: ${res.availableUpdate.formattedVersion} en ${res.availableUpdate.source.displayName}"
+                            !res.errorMessage.isNullOrBlank() -> res.errorMessage
+                            else -> "Sin novedades · GitHub: ${res.githubLatest?.formattedVersion ?: "—"} · Drive: ${res.driveLatest?.formattedVersion ?: "—"}"
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (res.availableUpdate != null) swg.info else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Collapsed Manual Technical Override (preserves full underlying system logic for power users)
+        item {
+            SwgCard {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showManualOverride = !showManualOverride }
+                            .padding(16.dp)
+                            .testTag("config_manual_override_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = null,
+                            tint = swg.mutedText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.config_manual_override_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = stringResource(R.string.config_manual_override_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showManualOverride) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (showManualOverride) "Contraer" else "Expandir",
+                            tint = swg.mutedText
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showManualOverride) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            HorizontalDivider(color = swg.border)
+
+                            AutonomousProtectionCard(
+                                shieldStatus = state.shieldStatus,
+                                autonomousSettings = state.autonomousSettings,
+                                onUpdateSettings = onUpdateAutonomousSettings,
+                                onRefreshStatus = onRefreshAutonomousStatus,
+                                showAdvancedToggles = true,
+                                onSyncPublicSpam = onSyncPublicSpam,
+                                isSyncingPublicSpam = state.isSyncingPublicSpam
+                            )
+
+                            HorizontalDivider(color = swg.border)
+                            Text(
+                                text = "Motor DNS y Whitelist",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Análisis DNS sobre HTTPS activo", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = dnsEnabled,
+                                    onCheckedChange = { dnsEnabled = it },
+                                    modifier = Modifier.testTag("config_dns_enabled_switch")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = dnsUpstream,
+                                onValueChange = { dnsUpstream = it },
+                                label = { Text("Servidores DNS de referencia (uno por línea)") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth().testTag("config_dns_upstream_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            OutlinedTextField(
+                                value = dnsThreshold,
+                                onValueChange = { dnsThreshold = it.filter { c -> c.isDigit() } },
+                                label = { Text("Umbral de bloqueo (0-100)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("config_dns_threshold_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            OutlinedTextField(
+                                value = dnsWhitelist,
+                                onValueChange = { dnsWhitelist = it },
+                                label = { Text("Whitelist (dominios confiables)") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth().testTag("config_dns_whitelist_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    onSaveDns(
+                                        DnsConfig(
+                                            enabled = dnsEnabled,
+                                            upstreamDns = dnsUpstream.lines().map { it.trim() }.filter { it.isNotEmpty() },
+                                            blockThreshold = dnsThreshold.toIntOrNull()?.coerceIn(0, 100) ?: 70,
+                                            whitelist = dnsWhitelist.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_dns_config_button"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Iniciar sesión con Google")
+                                Text("Guardar DNS manual")
+                            }
+
+                            HorizontalDivider(color = swg.border)
+                            Text(
+                                text = "TLS y Certificate Pinning",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Validación estricta de certificados", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "Rechaza certificados autofirmados o caducados.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = tlsStrict,
+                                    onCheckedChange = { tlsStrict = it },
+                                    modifier = Modifier.testTag("config_tls_strict_switch")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = tlsPinning,
+                                onValueChange = { tlsPinning = it },
+                                label = { Text("Excepciones Certificate Pinning") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth().testTag("config_tls_pinning_input"),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    onSaveTls(
+                                        TlsConfig(
+                                            strictCertCheck = tlsStrict,
+                                            pinningExceptions = tlsPinning.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_tls_config_button"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Guardar TLS manual")
                             }
                         }
                     }

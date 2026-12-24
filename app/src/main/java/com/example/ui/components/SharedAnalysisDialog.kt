@@ -30,6 +30,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ai.AiDefenseAction
+import com.example.data.ai.AiDefenseVerdict
+import com.example.data.ai.AiUiState
 import com.example.data.model.EmailAnalysisResult
 import com.example.data.model.SmsAnalysisResult
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -38,6 +41,10 @@ import com.example.ui.theme.LocalSwgColors
 @Composable
 fun EmailAnalysisDialog(
     result: EmailAnalysisResult,
+    aiVerdictState: AiUiState<AiDefenseVerdict> = AiUiState.Idle,
+    appliedActionIds: Set<String> = emptySet(),
+    onRunAiAnalysis: () -> Unit = {},
+    onExecuteAiAction: (AiDefenseAction) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val swg = LocalSwgColors.current
@@ -88,6 +95,14 @@ fun EmailAnalysisDialog(
                         )
                     }
                 }
+                HorizontalDivider(color = swg.border)
+                AiVerdictVisualPanel(
+                    verdictState = aiVerdictState,
+                    appliedActionIds = appliedActionIds,
+                    onRunAnalysis = onRunAiAnalysis,
+                    onExecuteAction = onExecuteAiAction,
+                    buttonLabel = "Análisis IA + Controles"
+                )
             }
         },
         confirmButton = {
@@ -104,6 +119,10 @@ fun EmailAnalysisDialog(
 @Composable
 fun SmsAnalysisDialog(
     result: SmsAnalysisResult,
+    aiVerdictState: AiUiState<AiDefenseVerdict> = AiUiState.Idle,
+    appliedActionIds: Set<String> = emptySet(),
+    onRunAiAnalysis: () -> Unit = {},
+    onExecuteAiAction: (AiDefenseAction) -> Unit = {},
     onReportToCommunity: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -160,6 +179,13 @@ fun SmsAnalysisDialog(
                         )
                     }
                 }
+                AiVerdictVisualPanel(
+                    verdictState = aiVerdictState,
+                    appliedActionIds = appliedActionIds,
+                    onRunAnalysis = onRunAiAnalysis,
+                    onExecuteAction = onExecuteAiAction,
+                    buttonLabel = "Análisis IA + Controles"
+                )
                 OutlinedButton(
                     onClick = onReportToCommunity,
                     modifier = Modifier
